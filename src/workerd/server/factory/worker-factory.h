@@ -26,6 +26,7 @@
 #include <workerd/rust/kj/ffi.h>
 #include <workerd/rust/worker/ffi.rs.h>
 #include <workerd/server/channel-token.h>
+#include <workerd/server/factory/actor-storage-backend.h>
 
 #include <capnp/compat/byte-stream.h>
 #include <kj/async-io.h>
@@ -59,6 +60,8 @@ struct KeepAlive;
 struct WorkerInterfaceList;
 struct WorkerStub;
 struct OtlpExportHandle;
+struct WorkerAdmission;
+struct RequestContextHandle;
 struct UdpFlow;
 struct ContainerHandle;
 
@@ -191,6 +194,13 @@ class WorkerFactory final: private ChannelTokenHandler::Resolver {
 const kj::HttpHeaderTable& factory_header_table(const WorkerFactory& factory);
 bool factory_experimental(const WorkerFactory& factory);
 bool factory_tail_workers(const WorkerFactory& factory);
+void factory_set_worker_admission(
+    const WorkerFactory& factory, ::rust::Box<WorkerAdmission> admission);
+kj::Rc<RequestContext> new_request_context(::rust::Box<RequestContextHandle> value);
+::rust::Box<RequestContextHandle> request_context_value(const RequestContext& context);
+kj::Maybe<kj::Rc<RequestContext>> request_metadata_context(RequestMetadata& metadata);
+void request_metadata_set_context(RequestMetadata& metadata, kj::Rc<RequestContext> context);
+kj::Maybe<kj::Rc<RequestContext>> current_request_context();
 void factory_set_server(const WorkerFactory& factory, ::rust::Box<ServerHandle> server);
 void factory_spawn(const WorkerFactory& factory, ::rust::Box<SpawnedTask> task);
 void factory_clear_tasks(const WorkerFactory& factory);
@@ -323,6 +333,10 @@ kj::Own<ActorStorage> factory_new_actor_storage(const WorkerFactory& factory,
     ::rust::Str path,
     ::rust::Str uniqueKey,
     ::rust::Box<ActorNamespaceHandle> actors);
+kj::Own<ActorStorage> factory_new_actor_storage_with_backend(const WorkerFactory& factory,
+    ::rust::Str uniqueKey,
+    ::rust::Box<ActorNamespaceHandle> actors,
+    kj::Own<ActorStorageBackend> backend);
 void actor_storage_set_alarm(
     const ActorStorage& storage, ::rust::Str actor, ::rust::Str name, uint64_t atMs);
 void actor_storage_delete_all(const ActorStorage& storage);
@@ -490,6 +504,8 @@ kj::Own<RpcClient> rpc_client_debug_actor(const RpcClient& session,
     ::rust::Str actorId,
     ::rust::Str actorName);
 kj::Own<RpcClient> rpc_client_debug_entrypoint(const RpcClient& session, ::rust::Str service);
+kj::Own<WorkerInterface> rpc_client_into_worker(
+    kj::Own<RpcClient> client, const RequestMetadata& metadata);
 kj::Promise<rust::worker::CustomEventResult> rpc_client_custom_event(const RpcClient& client,
     kj::Own<WorkerInterface::CustomEvent> event,
     kj::Maybe<::rust::Str> cfBlobJson);

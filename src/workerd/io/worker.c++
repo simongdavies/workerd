@@ -1262,7 +1262,8 @@ Worker::Isolate::Isolate(kj::Own<Api> apiParam,
       impl(kj::heap<Impl>(*api, *metrics, *limitEnforcer, inspectorPolicy)),
       weakIsolateRef(WeakIsolateRef::wrap(this)),
       traceAsyncContextKey(kj::arc<jsg::AsyncContextFrame::StorageKey>()),
-      userTraceAsyncContextKey(kj::arc<jsg::AsyncContextFrame::StorageKey>()) {
+      userTraceAsyncContextKey(kj::arc<jsg::AsyncContextFrame::StorageKey>()),
+      requestContextAsyncKey(kj::arc<jsg::AsyncContextFrame::StorageKey>()) {
   api->setIsolateObserver(*metrics);
   metrics->createdWithUuid(getUuid());
   // A Perfetto session recording "workerd.async" also needs the isolate's state (only sessions
@@ -1903,6 +1904,8 @@ Worker::Isolate::~Isolate() noexcept(false) {
     auto inspector = kj::mv(impl->inspector);
     auto dropTraceAsyncContextKey = kj::mv(traceAsyncContextKey);
     auto dropUserTraceAsyncContextKey = kj::mv(userTraceAsyncContextKey);
+    requestContextAsyncKey->reset();
+    auto dropRequestContextAsyncKey = kj::mv(requestContextAsyncKey);
     // Holds a v8::Global.
     auto dropPromiseHook = kj::mv(asyncTracePromiseHook);
     // The Rust Realm must be dropped under lock since Realm::drop() accesses V8 globals
@@ -3040,6 +3043,10 @@ TimeoutId::Generator& Worker::Lock::getTimeoutIdGenerator() {
 
 kj::Arc<jsg::AsyncContextFrame::StorageKey> Worker::Lock::getTraceAsyncContextKey() {
   return worker.getIsolate().traceAsyncContextKey.addRef();
+}
+
+kj::Arc<jsg::AsyncContextFrame::StorageKey> Worker::Lock::getRequestContextAsyncKey() {
+  return worker.getIsolate().requestContextAsyncKey.addRef();
 }
 
 kj::Arc<jsg::AsyncContextFrame::StorageKey> Worker::Lock::getUserTraceAsyncContextKey() {
@@ -4528,7 +4535,8 @@ Worker::Actor::Actor(const Worker& worker,
   }
 }
 
-void Worker::Actor::ensureConstructed(IoContext& context) {
+void Worker::Actor::ensureConstructed(
+    IoContext& context, kj::Maybe<kj::Rc<RequestContext>> requestContext) {
   KJ_IF_SOME(info, impl->classInstance.tryGet<ActorClassInfo*>()) {
     // IMPORTANT: We need to set the state to "Initializing" synchronously, before
     // ensureConstructedImpl() actually executes and acquires the input lock.
@@ -4543,7 +4551,7 @@ void Worker::Actor::ensureConstructed(IoContext& context) {
     //
     // So the "actor still initializing" error in getHandler() should be impossible
     // unless a code path is bypassing the input lock mechanism.
-    context.addWaitUntil(ensureConstructedImpl(context, *info));
+    context.addWaitUntil(ensureConstructedImpl(context, *info, kj::mv(requestContext)));
     impl->classInstance = Impl::Initializing();
   }
 }
@@ -4575,7 +4583,8 @@ kj::Maybe<jsg::JsRef<jsg::JsFunction>> readOnHibernateHandler(
 
 }  // namespace
 
-kj::Promise<void> Worker::Actor::ensureConstructedImpl(IoContext& context, ActorClassInfo& info) {
+kj::Promise<void> Worker::Actor::ensureConstructedImpl(
+    IoContext& context, ActorClassInfo& info, kj::Maybe<kj::Rc<RequestContext>> requestContext) {
   InputGate::Lock inputLock = co_await impl->inputGate.wait(context.getCurrentTraceSpan());
 
   try {
@@ -4595,8 +4604,11 @@ kj::Promise<void> Worker::Actor::ensureConstructedImpl(IoContext& context, Actor
       containerRunning = status.getRunning();
     }
 
-    co_await context.run([this, &info, containerRunning](Worker::Lock& lock, IoContext& context) {
+    co_await context.run(
+        [this, &info, containerRunning, requestContext = kj::mv(requestContext)](
+            Worker::Lock& lock, IoContext& context) mutable {
       jsg::Lock& js = lock;
+      auto requestContextScope = context.makeRequestContextScope(lock, kj::mv(requestContext));
 
       kj::Maybe<jsg::Ref<api::DurableObjectStorage>> storage;
       KJ_IF_SOME(c, impl->actorCache) {
@@ -4644,7 +4656,8 @@ kj::Promise<void> Worker::Actor::ensureConstructedImpl(IoContext& context, Actor
 
       impl->metrics->constructorCompleted(
           HasOnHibernateHandler(impl->onHibernateHandler != kj::none));
-    }, inputLock.addRef(context.getCurrentTraceSpan()));
+    },
+        inputLock.addRef(context.getCurrentTraceSpan()));
     // We addRef() the inputLock above rather than kj::mv() it so that the lock remains held
     // through the catch block below, if an exception is thrown. This is important since we
     // MUST update `impl->classInstance` to something other than `Initializing` before we

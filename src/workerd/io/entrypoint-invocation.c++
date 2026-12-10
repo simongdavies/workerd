@@ -16,13 +16,16 @@ void startScheduledInWaitUntil(IoContext& context,
     kj::Maybe<kj::String> entrypointName,
     kj::Maybe<Worker::VersionInfo> versionInfo,
     Frankenvalue props,
+    kj::Maybe<kj::Rc<RequestContext>> requestContext,
     kj::Maybe<IncomingRequestAccess> access) {
   // Scheduled handlers run entirely in waitUntil() tasks.
   context.addWaitUntil(
       context.run([scheduledTime, cron = kj::mv(cron), entrypointName = kj::mv(entrypointName),
                       versionInfo = kj::mv(versionInfo), props = kj::mv(props),
+                      requestContext = kj::mv(requestContext),
                       access = kj::mv(access)](Worker::Lock& lock, IoContext& context) mutable {
     TRACE_EVENT("workerd", "WorkerEntrypoint::runScheduled() run");
+    auto requestContextScope = context.makeRequestContextScope(lock, kj::mv(requestContext));
     auto traceScope = context.makeRequestTraceScope(lock);
 
     lock.getGlobalScope().startScheduled(scheduledTime, cron, lock,
@@ -78,6 +81,7 @@ kj::Promise<WorkerInterface::AlarmResult> runAlarmHandler(IoContext::IncomingReq
     HandlerLookup lookup) {
   return request.getContext().run([scheduledTime, retryCount, &request, lookup = kj::mv(lookup)](
                                       Worker::Lock& lock, IoContext& context) mutable {
+    auto requestContextScope = context.makeRequestContextScope(lock, request.getRequestContext());
     auto traceScope = context.makeRequestTraceScope(lock);
 
     // If we have an invalid timeout, set it to the default value of 15 minutes.

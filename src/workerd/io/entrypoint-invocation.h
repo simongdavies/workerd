@@ -36,6 +36,7 @@ void startScheduledInWaitUntil(IoContext& context,
     kj::Maybe<kj::String> entrypointName,
     kj::Maybe<Worker::VersionInfo> versionInfo,
     Frankenvalue props,
+    kj::Maybe<kj::Rc<RequestContext>> requestContext,
     kj::Maybe<IncomingRequestAccess> access);
 
 // What finds the exported handler that an event is delivered to, taken out of an Invocation for

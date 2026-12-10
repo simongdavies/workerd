@@ -179,6 +179,33 @@ pub fn command_options(
     Ok((process, factory))
 }
 
+/// Builds an embedded worker factory with the same process and loop setup as `serve` and `test`.
+pub fn build_factory(
+    runtime: &mut kj_rs_tokio::Runtime,
+    config: Vec<u64>,
+    options: ServeOrTestOptions,
+) -> Result<kj_rs::KjOwn<ffi::WorkerFactory>> {
+    let settings = config_settings(&config)?;
+    let (process_options, factory_options) = command_options(settings, options, None, None)?;
+    let process = ffi::process_start(&process_options)?;
+    let io = ffi::loop_io_new(runtime.context())?;
+    Ok(ffi::factory_new(&process, io, config, &factory_options)?)
+}
+
+/// Builds an embedded worker factory with `workerd test`'s process and factory options.
+pub fn build_test_factory(
+    runtime: &mut kj_rs_tokio::Runtime,
+    config: Vec<u64>,
+    options: ServeOrTestOptions,
+    test: TestOptions,
+) -> Result<kj_rs::KjOwn<ffi::WorkerFactory>> {
+    let settings = config_settings(&config)?;
+    let (process_options, factory_options) = command_options(settings, options, Some(test), None)?;
+    let process = ffi::process_start(&process_options)?;
+    let io = ffi::loop_io_new(runtime.context())?;
+    Ok(ffi::factory_new(&process, io, config, &factory_options)?)
+}
+
 /// The texts of `list`, a list of the config's, as their bytes, whether or not they are UTF-8.
 // TODO(cleanup): Bytes keep a config whose autogate or V8 flag is not UTF-8 working as it did
 // when C++ read the config. Read them as `String`s and return an error for such a config instead.

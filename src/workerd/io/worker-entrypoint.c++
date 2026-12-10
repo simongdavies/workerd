@@ -493,7 +493,11 @@ kj::Promise<void> WorkerEntrypoint::requestImpl(kj::HttpMethod method,
         // listener.
         if (proxyTask == kj::none && !loggedExceptionEarlier && abortController != kj::none) {
           auto ctrl = KJ_ASSERT_NONNULL(abortController).addRef();
-          context.addWaitUntil(context.run([ctrl = kj::mv(ctrl)](Worker::Lock& lock) mutable {
+          context.addWaitUntil(context.run(
+              [ctrl = kj::mv(ctrl), requestContext = incomingRequest->getRequestContext()](
+                  Worker::Lock& lock, IoContext& context) mutable {
+            auto requestContextScope =
+                context.makeRequestContextScope(lock, kj::mv(requestContext));
             ctrl->getSignal()->triggerAbort(
                 lock, JSG_KJ_EXCEPTION(DISCONNECTED, DOMAbortError, "The client has disconnected"));
           }));
@@ -510,11 +514,13 @@ kj::Promise<void> WorkerEntrypoint::requestImpl(kj::HttpMethod method,
         api::DeferredProxy<void> deferredProxy = co_await context.run(
             [this, method, url, &headers, &requestBody, &wrappedResponse = *wrappedResponse,
                 entrypointName = entrypointName.clone(), access = incomingRequest->getAccess(),
+                requestContext = incomingRequest->getRequestContext(),
                 metrics = kj::addRef(incomingRequest->getMetrics())](
                 Worker::Lock& lock, IoContext& context) mutable {
           TRACE_EVENT_END("workerd", PERFETTO_TRACK_FROM_POINTER(&context));
           TRACE_EVENT(
               "workerd", "WorkerEntrypoint::request() run", PERFETTO_FLOW_FROM_POINTER(this));
+          auto requestContextScope = context.makeRequestContextScope(lock, kj::mv(requestContext));
           auto traceScope = context.makeRequestTraceScope(lock);
 
           kj::Maybe<jsg::Ref<api::AbortSignal>> signal;
@@ -806,7 +812,9 @@ kj::Promise<void> WorkerEntrypoint::connect(kj::StringPtr host,
                    entrypointName = entrypointName.clone(), versionInfo = kj::mv(versionInfo),
                    host = kj::str(host), clientAddress = kj::mv(incomingRequestRef.clientAddress),
                    access = incomingRequestRef.getAccess(),
+                   requestContext = incomingRequest->getRequestContext(),
                    settings = kj::mv(settings)](Worker::Lock& lock, IoContext& context) mutable {
+    auto requestContextScope = context.makeRequestContextScope(lock, kj::mv(requestContext));
     auto traceScope = context.makeRequestTraceScope(lock);
 
     auto& self = KJ_REQUIRE_NONNULL(weakThis.tryGet(), "WorkerEntrypoint destroyed before connect");
@@ -978,7 +986,8 @@ kj::Promise<WorkerInterface::ScheduledResult> WorkerEntrypoint::runScheduled(
   incomingRequest->delivered("scheduled"_kj);
 
   entrypoint::startScheduledInWaitUntil(context, scheduledTime, kj::str(cron),
-      entrypointName.clone(), kj::mv(versionInfo), kj::mv(props), incomingRequest->getAccess());
+      entrypointName.clone(), kj::mv(versionInfo), kj::mv(props),
+      incomingRequest->getRequestContext(), incomingRequest->getAccess());
 
   static auto constexpr waitForFinished = [](kj::Own<IoContext::IncomingRequest> request)
       -> kj::Promise<WorkerInterface::ScheduledResult> {

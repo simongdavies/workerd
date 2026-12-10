@@ -2,7 +2,7 @@
   "binary_crates": [
     "capnpc 0.28.1"
   ],
-  "checksum": "0021c9b1d960dd4c95e8fff20561191b97aae62417d0dbeb1cee1bcd488328d1",
+  "checksum": "15612c4e5f9b4241d19e1f4b21f95c33bbe63623c7f2c88d53de58c7869738ad",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -923,6 +923,90 @@
         }
       ],
       "version": "3.20.4"
+    },
+    "bytemuck 1.25.2": {
+      "common_attrs": {
+        "crate_features": [
+          "bytemuck_derive",
+          "derive"
+        ],
+        "edition": "2018",
+        "proc_macro_deps": [
+          {
+            "id": "bytemuck_derive 1.12.1",
+            "target": "bytemuck_derive"
+          }
+        ]
+      },
+      "library_target_name": "bytemuck",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "bytemuck",
+      "package_url": "https://github.com/Lokathor/bytemuck",
+      "repository": {
+        "Http": {
+          "sha256": "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797",
+          "url": "https://static.crates.io/crates/bytemuck/1.25.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "bytemuck",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.25.2"
+    },
+    "bytemuck_derive 1.12.1": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "proc-macro2 1.0.107",
+            "target": "proc_macro2"
+          },
+          {
+            "id": "quote 1.0.47",
+            "target": "quote"
+          },
+          {
+            "id": "syn 3.0.10",
+            "target": "syn"
+          }
+        ],
+        "edition": "2018"
+      },
+      "library_target_name": "bytemuck_derive",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "bytemuck_derive",
+      "package_url": "https://github.com/Lokathor/bytemuck",
+      "repository": {
+        "Http": {
+          "sha256": "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c",
+          "url": "https://static.crates.io/crates/bytemuck_derive/1.12.1/download"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "bytemuck_derive",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.12.1"
     },
     "bytes 1.12.2": {
       "common_attrs": {
@@ -2709,6 +2793,10 @@
             "target": "encoding_rs"
           },
           {
+            "id": "flatbuffers 25.12.19",
+            "target": "flatbuffers"
+          },
+          {
             "id": "flate2 1.1.11",
             "target": "flate2"
           },
@@ -2737,6 +2825,10 @@
             "target": "http_body"
           },
           {
+            "id": "httparse 1.10.1",
+            "target": "httparse"
+          },
+          {
             "id": "httpdate 1.0.3",
             "target": "httpdate"
           },
@@ -2747,6 +2839,10 @@
           {
             "id": "hyper-util 0.1.21",
             "target": "hyper_util"
+          },
+          {
+            "id": "hyperlight-common 0.18.0",
+            "target": "hyperlight_common"
           },
           {
             "id": "icu_calendar 2.4.0",
@@ -3431,6 +3527,35 @@
       ],
       "version": "0.1.15"
     },
+    "fixedbitset 0.5.7": {
+      "common_attrs": {
+        "edition": "2021"
+      },
+      "library_target_name": "fixedbitset",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "fixedbitset",
+      "package_url": "https://github.com/petgraph/fixedbitset",
+      "repository": {
+        "Http": {
+          "sha256": "1d674e81391d1e1ab681a28d99df07927c6d4aa5b027d7da16ba32d1d21ecd99",
+          "url": "https://static.crates.io/crates/fixedbitset/0.5.7/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "fixedbitset",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.5.7"
+    },
     "flagset 0.4.7": {
       "common_attrs": {
         "edition": "2021"
@@ -3458,6 +3583,56 @@
         }
       ],
       "version": "0.4.7"
+    },
+    "flatbuffers 25.12.19": {
+      "build_script_attrs": {
+        "deps": [
+          {
+            "id": "rustc_version 0.4.1",
+            "target": "rustc_version"
+          }
+        ]
+      },
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "bitflags 2.13.2",
+            "target": "bitflags"
+          }
+        ],
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "flatbuffers",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "flatbuffers",
+      "package_url": "https://github.com/google/flatbuffers",
+      "repository": {
+        "Http": {
+          "sha256": "35f6839d7b3b98adde531effaf34f0c2badc6f4735d26fe74709d8e513a96ef3",
+          "url": "https://static.crates.io/crates/flatbuffers/25.12.19/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "flatbuffers",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "25.12.19"
     },
     "flate2 1.1.11": {
       "common_attrs": {
@@ -4923,6 +5098,79 @@
         }
       ],
       "version": "0.1.21"
+    },
+    "hyperlight-common 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.105",
+            "target": "anyhow"
+          },
+          {
+            "id": "bitflags 2.13.2",
+            "target": "bitflags"
+          },
+          {
+            "id": "bytemuck 1.25.2",
+            "target": "bytemuck"
+          },
+          {
+            "id": "bytes 1.12.2",
+            "target": "bytes"
+          },
+          {
+            "id": "fixedbitset 0.5.7",
+            "target": "fixedbitset"
+          },
+          {
+            "id": "flatbuffers 25.12.19",
+            "target": "flatbuffers"
+          },
+          {
+            "id": "log 0.4.35",
+            "target": "log"
+          },
+          {
+            "id": "smallvec 1.16.6",
+            "target": "smallvec"
+          },
+          {
+            "id": "spin 0.12.3",
+            "target": "spin"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "tracing-core 0.1.36",
+            "target": "tracing_core"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "hyperlight_common",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "hyperlight-common",
+      "package_url": "https://github.com/hyperlight-dev/hyperlight",
+      "repository": {
+        "Http": {
+          "sha256": "360d5876788b26af66bf055bca6b4f2c9c930a0fdcaebda4bd7f808c6bd93068",
+          "url": "https://static.crates.io/crates/hyperlight-common/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "hyperlight_common",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
     },
     "icu_calendar 2.4.0": {
       "common_attrs": {
@@ -6513,6 +6761,45 @@
         }
       ],
       "version": "0.8.3"
+    },
+    "lock_api 0.4.14": {
+      "common_attrs": {
+        "crate_features": [
+          "atomic_usize",
+          "default"
+        ],
+        "deps": [
+          {
+            "id": "scopeguard 1.2.0",
+            "target": "scopeguard"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "lock_api",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "lock_api",
+      "package_url": "https://github.com/Amanieu/parking_lot",
+      "repository": {
+        "Http": {
+          "sha256": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965",
+          "url": "https://static.crates.io/crates/lock_api/0.4.14/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "lock_api",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.4.14"
     },
     "log 0.4.35": {
       "common_attrs": {
@@ -10468,6 +10755,51 @@
         }
       ],
       "version": "0.6.5"
+    },
+    "spin 0.12.3": {
+      "common_attrs": {
+        "crate_features": [
+          "barrier",
+          "default",
+          "lazylock",
+          "lock_api",
+          "mutex",
+          "once",
+          "rwlock",
+          "spin_mutex"
+        ],
+        "deps": [
+          {
+            "alias": "lock_api_crate",
+            "id": "lock_api 0.4.14",
+            "target": "lock_api"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "spin",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "spin",
+      "package_url": "https://codeberg.org/zesterer/spin",
+      "repository": {
+        "Http": {
+          "sha256": "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10",
+          "url": "https://static.crates.io/crates/spin/0.12.3/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "spin",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.12.3"
     },
     "spki 0.8.1": {
       "common_attrs": {
@@ -14804,6 +15136,7 @@
     "data-encoding 2.11.1",
     "dns-lookup 4.0.2",
     "encoding_rs 0.8.44",
+    "flatbuffers 25.12.19",
     "flate2 1.1.11",
     "foldhash 0.2.0",
     "futures 0.3.34",
@@ -14811,9 +15144,11 @@
     "hashlink 0.12.2",
     "http 1.6.0",
     "http-body 1.1.0",
+    "httparse 1.10.1",
     "httpdate 1.0.3",
     "hyper 1.13.0",
     "hyper-util 0.1.21",
+    "hyperlight-common 0.18.0",
     "icu_calendar 2.4.0",
     "ipnet 2.12.2",
     "libc 0.2.191",

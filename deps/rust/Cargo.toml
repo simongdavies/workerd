@@ -60,6 +60,11 @@ glob = "0"
 # The server's `network` services: the `allow` / `deny` CIDR ranges.
 ipnet = "2"
 hyper = { version = "1", default-features = false, features = ["client", "http1", "server"] }
+# The Hyperlight guest's official FunctionCall verifier and external-value codec.
+hyperlight-common = { version = "=0.18.0", default-features = false }
+flatbuffers = { version = "=25.12.19", default-features = false }
+# Exact finite HTTP message framing before dispatching to the normal HTTP server.
+httparse = "1"
 # The pooled HTTP/1.1 client (kj-hyper/client.rs) is hyper-util's legacy client over a connector
 # kj-hyper supplies; tower-service is the trait that connector implements.
 hyper-util = { version = "0", default-features = false, features = ["client-legacy", "http1", "tokio"] }
@@ -81,7 +86,7 @@ prost = "0.14"
 # workspace (downstream repos include this one alongside their own) must request the same
 # major version, or crate_universe stops emitting the bare `rand` alias.
 rand = { version = "0.10", default-features = false, features = ["sys_rng", "thread_rng"] }
-# cluster: SigV4's SHA-256 and HMAC, and its peer MACs.
+# Cluster SigV4 and admitted guest-image configuration use the TLS digest implementation.
 ring = { version = "0.17", default-features = false }
 # Use rust_icu's checked-in bindings for the Chromium ICU version linked by workerd. ICU itself is
 # supplied by Bazel, so bindgen, icu-config, and rust_icu's library-linking features stay disabled.

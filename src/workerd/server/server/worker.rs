@@ -42,6 +42,7 @@ use crate::bridge::ffi;
 use crate::channels::ActorClass;
 use crate::channels::ActorClassChannel;
 use crate::channels::ActorIdHandle;
+use crate::channels::ActorNamespaceChannel;
 use crate::channels::Channel;
 use crate::channels::ChannelFactory;
 use crate::channels::ChannelTable;
@@ -106,7 +107,7 @@ pub struct LinkedChannels {
     /// classes; the RPC table, a dynamic worker's `env`'s RPC channels.
     pub tables: Tables,
     /// Indexed by actor channel; `None` when the binding's config was invalid.
-    pub actor: Vec<Option<Rc<ActorNamespace>>>,
+    pub actor: Vec<Option<Rc<dyn ActorNamespaceChannel>>>,
     /// The first subrequest and actor class channels that may take props. A dynamic worker's
     /// `env` channels come before them and never do, even one that is the server's own: only a
     /// `ctx.exports` template takes props. Zero for a config worker.
@@ -1113,7 +1114,7 @@ impl LinkedChannels {
             .ok_or_else(|| kj::failed!("invalid subrequest channel number"))
     }
 
-    fn namespace(&self, channel: u32) -> Result<&Rc<ActorNamespace>> {
+    fn namespace(&self, channel: u32) -> Result<&Rc<dyn ActorNamespaceChannel>> {
         self.actor
             .get(channel as usize)
             .ok_or_else(|| kj::failed!("invalid actor channel number"))?
@@ -1153,7 +1154,7 @@ impl ChannelFactory {
                 "expected a durable namespace on this actor channel"
             ));
         }
-        Ok(SubrequestChannel::new(namespace.channel(id, persistent)))
+        Ok(SubrequestChannel::new(namespace.channel(id, persistent)?))
     }
 
     pub(crate) fn colo_local_actor(
@@ -1167,7 +1168,9 @@ impl ChannelFactory {
                 "expected an ephemeral namespace on this actor channel"
             ));
         }
-        Ok(SubrequestChannel::new(namespace.channel_by_name(id, false)))
+        Ok(SubrequestChannel::new(
+            namespace.channel_by_name(id, false)?,
+        ))
     }
 
     pub(crate) fn actor_class(

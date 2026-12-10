@@ -11,6 +11,7 @@
 //! workers, drain and the test and bench runners.
 
 pub mod actor;
+mod admission;
 pub mod alarm_elsewhere;
 pub mod bench;
 pub mod bindings;
@@ -29,6 +30,8 @@ pub mod moved;
 pub mod otlp_export;
 pub mod process;
 pub mod pyodide;
+pub mod request_context;
+pub mod rpc_endpoint;
 pub mod run;
 pub mod services;
 pub mod tasks;

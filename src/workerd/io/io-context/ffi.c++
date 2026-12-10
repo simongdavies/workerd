@@ -312,8 +312,10 @@ kj::Promise<void> runInContext(Worker::Lock& lock,
     IoContext& context,
     RunPrelude& prelude,
     ::rust::Box<RunInContext> run,
+    kj::Maybe<kj::Rc<RequestContext>> requestContext,
     kj::StringPtr binding) {
   TRACE_EVENT("workerd", perfetto::StaticString(prelude.spanName().cStr()));
+  auto requestContextScope = context.makeRequestContextScope(lock, kj::mv(requestContext));
   auto traceScope = context.makeRequestTraceScope(lock);
   auto handles = prelude.run(lock, context);
   auto ffiHandles =
@@ -338,20 +340,21 @@ kj::Promise<void> runInContext(Worker::Lock& lock,
 void incoming_request_run_in_wait_until(
     IncomingRequest& request, kj::Own<RunPrelude> prelude, ::rust::Box<RunInContext> run) {
   auto& context = request.getContext();
-  context.addWaitUntil(
-      context.run([prelude = kj::mv(prelude), run = kj::mv(run)](
-                      Worker::Lock& lock, IoContext& context) mutable -> kj::Promise<void> {
-    return runInContext(lock, context, *prelude, kj::mv(run), "run_in_wait_until()"_kj);
+  context.addWaitUntil(context.run(
+      [prelude = kj::mv(prelude), run = kj::mv(run), requestContext = request.getRequestContext()](
+          Worker::Lock& lock, IoContext& context) mutable -> kj::Promise<void> {
+    return runInContext(
+        lock, context, *prelude, kj::mv(run), kj::mv(requestContext), "run_in_wait_until()"_kj);
   }));
 }
 
 kj::Own<RunPromise> incoming_request_run(
     IncomingRequest& request, kj::Own<RunPrelude> prelude, ::rust::Box<RunInContext> run) {
   auto& context = request.getContext();
-  return kj::heap<RunPromise>(
-      context.run([prelude = kj::mv(prelude), run = kj::mv(run)](
-                      Worker::Lock& lock, IoContext& context) mutable -> kj::Promise<void> {
-    return runInContext(lock, context, *prelude, kj::mv(run), "run()"_kj);
+  return kj::heap<RunPromise>(context.run(
+      [prelude = kj::mv(prelude), run = kj::mv(run), requestContext = request.getRequestContext()](
+          Worker::Lock& lock, IoContext& context) mutable -> kj::Promise<void> {
+    return runInContext(lock, context, *prelude, kj::mv(run), kj::mv(requestContext), "run()"_kj);
   }));
 }
 

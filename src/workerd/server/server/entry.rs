@@ -353,6 +353,27 @@ async fn server_test(
     Ok(())
 }
 
+/// Runs `workerd test` over an already-built embedded worker factory.
+pub async fn run_test_factory(
+    factory: KjOwn<ffi::WorkerFactory>,
+    (service_pattern, entrypoint_pattern): (String, String),
+) -> Result<()> {
+    let passed = run_local(factory, &mut None, false, |factory, report| {
+        crate::run::test(
+            factory,
+            RunOptions::default(),
+            report,
+            &service_pattern,
+            &entrypoint_pattern,
+        )
+    })
+    .await?;
+    if passed == Some(false) {
+        return Err(kj::failed!("Tests failed!"));
+    }
+    Ok(())
+}
+
 /// `workerd bench`: runs the benchmarks of `factory`'s config and writes the report, as `bench`
 /// asks, with the workers' compatibility dates `dates`. Under `--watch`, waits for a change
 /// afterwards instead of returning.

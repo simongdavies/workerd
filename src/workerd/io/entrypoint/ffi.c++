@@ -95,7 +95,8 @@ void invocation_start_scheduled_in_wait_until(
     Invocation& invocation, kj::Date scheduledTime, ::rust::Slice<const kj::byte> cron) {
   startScheduledInWaitUntil(invocation.request->getContext(), scheduledTime,
       kj::str(cron.as<Kj>().asChars()), kj::mv(invocation.entrypointName),
-      kj::mv(invocation.versionInfo), kj::mv(invocation.props), invocation.request->getAccess());
+      kj::mv(invocation.versionInfo), kj::mv(invocation.props),
+      invocation.request->getRequestContext(), invocation.request->getAccess());
 }
 
 kj::Promise<WorkerInterface::ScheduledResult> runScheduled(

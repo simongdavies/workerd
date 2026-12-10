@@ -644,6 +644,7 @@ class Worker::Isolate: public kj::AtomicRefcounted {
   size_t nextRequestId = 0;
   kj::Arc<jsg::AsyncContextFrame::StorageKey> traceAsyncContextKey;
   kj::Arc<jsg::AsyncContextFrame::StorageKey> userTraceAsyncContextKey;
+  kj::Arc<jsg::AsyncContextFrame::StorageKey> requestContextAsyncKey;
 
   friend class Worker;
 };
@@ -934,6 +935,8 @@ class Worker::Lock {
   // Get the opaque storage key to use for recording user trace information in async contexts.
   kj::Arc<jsg::AsyncContextFrame::StorageKey> getUserTraceAsyncContextKey();
 
+  kj::Arc<jsg::AsyncContextFrame::StorageKey> getRequestContextAsyncKey();
+
  private:
   explicit Lock(const Worker& worker, LockType lockType, jsg::V8StackScope&);
   struct Impl;
@@ -1174,7 +1177,7 @@ class Worker::Actor final: public kj::Refcounted {
   //
   // This is used only for modules-syntax actors (which most are, since that's the only format we
   // support publicly).
-  void ensureConstructed(IoContext&);
+  void ensureConstructed(IoContext&, kj::Maybe<kj::Rc<RequestContext>> requestContext = kj::none);
 
   // Whether the actor's class instance has an onHibernate handler that can still run. Always false
   // without the experimental compatibility flag, and once the actor has lost its IoContext, e.g. to
@@ -1347,7 +1350,8 @@ class Worker::Actor final: public kj::Refcounted {
   kj::Maybe<api::ExportedHandler&> getHandler();
   friend class Worker;
 
-  kj::Promise<void> ensureConstructedImpl(IoContext&, ActorClassInfo& info);
+  kj::Promise<void> ensureConstructedImpl(
+      IoContext&, ActorClassInfo& info, kj::Maybe<kj::Rc<RequestContext>> requestContext);
 };
 
 WD_STRONG_BOOL(PopulateVersionInfoMetadata);

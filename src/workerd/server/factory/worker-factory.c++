@@ -263,6 +263,14 @@ bool factory_tail_workers(const WorkerFactory& factory) {
   return factory.getImpl().options->tailWorkers;
 }
 
+void factory_set_worker_admission(
+    const WorkerFactory& factory, ::rust::Box<WorkerAdmission> admission) {
+  auto& impl = factory.getImpl();
+  KJ_REQUIRE(!impl.workerCreationStarted && impl.workerAdmission == kj::none,
+      "Worker admission must be selected once, before any Worker startup");
+  impl.workerAdmission = kj::mv(admission);
+}
+
 Worker::Actor::Id normalizeActorId(Worker::Actor::Id id) {
   KJ_IF_SOME(doId, id.tryGet<kj::Own<ActorIdFactory::ActorId>>()) {
     KJ_IF_SOME(name, doId->getName()) {
@@ -597,6 +605,7 @@ class CacheHttpClientImpl final: public kj::HttpClient {
           .cfBlobJson = kj::mv(metadata.cfBlobJson),
           .parentSpan = kj::mv(metadata.parentSpan),
           .userSpanParent = kj::mv(metadata.userSpanParent),
+          .requestContext = kj::mv(metadata.requestContext),
         }))),
         cacheName(kj::mv(cacheName)),
         cacheNamespaceHeader(cacheNamespaceHeader) {}
@@ -707,10 +716,12 @@ class RustIoChannelFactory final: public IoChannelFactory {
   // given as its identity.
   RustIoChannelFactory(kj::Own<CompiledWorker::Impl> worker,
       ::rust::Box<ChannelFactory> channels,
-      kj::Maybe<kj::Own<AccessInfo>> accessInfo = kj::none)
+      kj::Maybe<kj::Own<AccessInfo>> accessInfo = kj::none,
+      kj::Maybe<kj::Rc<RequestContext>> requestContext = kj::none)
       : worker(kj::mv(worker)),
         channels(kj::mv(channels)),
-        accessInfo(kj::mv(accessInfo)) {}
+        accessInfo(kj::mv(accessInfo)),
+        requestContext(kj::mv(requestContext)) {}
 
   ~RustIoChannelFactory() noexcept(false) {
     // A request's drain task runs in the worker's own task set and may hold the worker's last
@@ -740,6 +751,10 @@ class RustIoChannelFactory final: public IoChannelFactory {
 
   capnp::Capability::Client getCapability(uint channel) override {
     KJ_FAIL_REQUIRE("no capability channels");
+  }
+
+  kj::Maybe<kj::Rc<RequestContext>> getRequestContext() override {
+    return requestContext.clone();
   }
 
   kj::Own<CacheClient> getCache() override {
@@ -885,6 +900,7 @@ class RustIoChannelFactory final: public IoChannelFactory {
   kj::Own<CompiledWorker::Impl> worker;
   ::rust::Box<ChannelFactory> channels;
   kj::Maybe<kj::Own<AccessInfo>> accessInfo;
+  kj::Maybe<kj::Rc<RequestContext>> requestContext;
 
   ChannelTokenHandler& tokens() {
     return worker->factory.getImpl().channelTokenHandler;
@@ -1125,7 +1141,8 @@ kj::Own<WorkerInterface> createEntrypoint(CompiledWorker::Impl& worker,
   }
 
   auto ioChannelFactory = kj::rc<RustIoChannelFactory>(kj::addRef(worker), kj::mv(channels),
-      accessInfo.map([](kj::Own<AccessInfo>& info) { return kj::addRef(*info); }));
+      accessInfo.map([](kj::Own<AccessInfo>& info) { return kj::addRef(*info); }),
+      metadata.requestContext.clone());
   return newWorkerEntrypoint(threadContext, kj::atomicAddRef(worker.getWorker()),
       entrypointName.clone(), kj::mv(props), kj::mv(actor), kj::refcounted<NullLimitEnforcer>(), {},
       kj::mv(ioChannelFactory), kj::mv(observer), worker.waitUntilTasks, true, kj::mv(workerTracer),
@@ -1227,6 +1244,39 @@ void compileGlobals(jsg::Lock& lock,
 
 // =======================================================================================
 // Value shims
+
+namespace {
+class RustRequestContext final: public RequestContext {
+ public:
+  explicit RustRequestContext(::rust::Box<RequestContextHandle> value): value(kj::mv(value)) {}
+
+  ::rust::Box<RequestContextHandle> value;
+};
+}  // namespace
+
+kj::Rc<RequestContext> new_request_context(::rust::Box<RequestContextHandle> value) {
+  return kj::rc<RustRequestContext>(kj::mv(value));
+}
+
+::rust::Box<RequestContextHandle> request_context_value(const RequestContext& context) {
+  KJ_IF_SOME(value, kj::tryDowncast<const RustRequestContext>(context)) {
+    return value.value->context_handle_clone();
+  }
+  KJ_FAIL_REQUIRE("request context does not contain a Rust embedder value");
+}
+
+kj::Maybe<kj::Rc<RequestContext>> request_metadata_context(RequestMetadata& metadata) {
+  return metadata.requestContext.clone();
+}
+
+void request_metadata_set_context(RequestMetadata& metadata, kj::Rc<RequestContext> context) {
+  metadata.requestContext = kj::mv(context);
+}
+
+kj::Maybe<kj::Rc<RequestContext>> current_request_context() {
+  if (!IoContext::hasCurrent()) return kj::none;
+  return IoContext::current().getCurrentRequestContext();
+}
 
 kj::Own<WorkerInterface> worker_interface_attach(
     kj::Own<WorkerInterface> inner, ::rust::Box<KeepAlive> keep) {
@@ -1602,6 +1652,10 @@ kj::Promise<kj::Own<CompiledWorker>> compileWorker(const WorkerFactory& constFac
     ChannelTable& channels,
     kj::Maybe<InspectorServiceIsolateRegistrar&> registrar) {
   auto& factory = constFactory.getImpl();
+  factory.workerCreationStarted = true;
+  KJ_IF_SOME(admission, factory.workerAdmission) {
+    admission->begin_worker(configService != kj::none, configService.orDefault(0), spec.name);
+  }
   auto name = kj::str(spec.name);
   TRACE_EVENT("workerd", "factory_new_worker()", "name", name.cStr());
   auto impl = kj::refcounted<CompiledWorker::Impl>(constFactory, kj::mv(name));
@@ -1692,6 +1746,9 @@ kj::Promise<kj::Own<CompiledWorker>> compileWorker(const WorkerFactory& constFac
   // The isolate of the Worker, or of the zygote that snapshots its startup.
   auto makeIsolate = [&](kj::StringPtr isolateName, Worker::Isolate::InspectorPolicy policy,
                          kj::Maybe<jsg::SnapshotConfig> snapshotConfig) {
+    KJ_IF_SOME(admission, factory.workerAdmission) {
+      admission->admit_isolate(configService != kj::none, configService.orDefault(0), spec.name);
+    }
     auto limitEnforcer = kj::refcounted<NullIsolateLimitEnforcer>();
     auto listeners = KJ_MAP(listener, spec.inbound_listeners) {
       return Worker::Api::InboundListener{
@@ -1731,7 +1788,8 @@ kj::Promise<kj::Own<CompiledWorker>> compileWorker(const WorkerFactory& constFac
   kj::Maybe<jsg::SnapshotConfig> snapshotConfig;
   // Not with a module fallback service either: the zygote has none, so a top level that tolerates
   // a failed import (`try { await import(x) } catch {}`) would bake the failure in.
-  if (util::Autogate::isEnabled(util::AutogateKey::STARTUP_SNAPSHOT) && !inspectorConfigured &&
+  if (factory.workerAdmission == kj::none &&
+      util::Autogate::isEnabled(util::AutogateKey::STARTUP_SNAPSHOT) && !inspectorConfigured &&
       moduleFallback == kj::none &&
       supportsStartupSnapshot(impl->name, featureFlags, workerSource, envGlobals)) {
     // The zygote reports into a reporter of its own: its failures must never surface as the

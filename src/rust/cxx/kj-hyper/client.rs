@@ -397,7 +397,15 @@ pub async fn connect_allowed(
     port: u16,
     allow: impl Fn(&SocketAddr) -> bool,
 ) -> io::Result<TcpStream> {
-    let (addrs, denied): (Vec<_>, Vec<_>) = lookup_host((host, port)).await?.partition(&allow);
+    let (addrs, denied): (Vec<_>, Vec<_>) = lookup_host((host, port))
+        .await
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("getaddrinfo() DNS lookup failed for {host}:{port}; {error}"),
+            )
+        })?
+        .partition(&allow);
     let denied = !denied.is_empty();
     let last = match race(addrs, CONNECTION_ATTEMPT_DELAY, TcpStream::connect).await {
         Ok(stream) => {

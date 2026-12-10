@@ -380,6 +380,21 @@ kj::Own<RpcClient> rpc_client_debug_entrypoint(const RpcClient& session, ::rust:
       impl.factory, kj::addRef(*impl.session), request.send().getEntrypoint()));
 }
 
+kj::Own<WorkerInterface> rpc_client_into_worker(
+    kj::Own<RpcClient> client, const RequestMetadata& metadata) {
+  auto& impl = client->getImpl();
+  auto request = impl.target.startEventRequest();
+  KJ_IF_SOME(cf, metadata.cfBlobJson) {
+    request.setCfBlobJson(cf);
+  }
+  request.setFromPersistentStub(metadata.fromPersistentStub.toBool());
+  auto dispatcher = request.sendForPipeline().getDispatcher();
+  auto& factory = impl.factory.getImpl();
+  return kj::heap<RpcWorkerInterface>(factory.httpOverCapnpFactory, factory.byteStreamFactory,
+      getUnsupportedFrankenvalueHandler(), kj::mv(dispatcher))
+      .attach(kj::mv(client));
+}
+
 kj::Promise<rust::worker::CustomEventResult> rpc_client_custom_event(const RpcClient& client,
     kj::Own<WorkerInterface::CustomEvent> event,
     kj::Maybe<::rust::Str> cfBlobJson) {
