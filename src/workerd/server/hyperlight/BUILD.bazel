@@ -1,7 +1,7 @@
+load("//:build/wd_cc_library.bzl", "wd_cc_library")
 load("//:build/wd_rust_binary.bzl", "wd_rust_binary")
 load("//:build/wd_rust_crate.bzl", "wd_rust_crate")
 load("//:build/wd_rust_test.bzl", "wd_rust_test")
-load("//:build/wd_cc_library.bzl", "wd_cc_library")
 
 wd_rust_test(
     name = "worker-selection_test",
@@ -70,6 +70,7 @@ wd_rust_binary(
     visibility = ["//visibility:public"],
     deps = [":executor"],
 )
+
 wd_rust_binary(
     name = "workerd-hyperlight-selected-executor",
     srcs = ["main-selected.rs"],
@@ -87,4 +88,11 @@ wd_rust_binary(
 wd_cc_library(
     name = "static-glibc-compat",
     srcs = ["static-glibc-compat.c++"],
+    linkopts = [
+        "-B/usr/lib/x86_64-linux-gnu",
+        "-L/usr/lib/x86_64-linux-gnu",
+        "-Wl,--whole-archive,external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/x86_64-unknown-linux-gnu/libc++.a,--no-whole-archive",
+        "-Wl,--strip-all",
+        "-static-pie",
+    ],
 )
