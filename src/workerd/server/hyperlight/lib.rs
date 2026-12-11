@@ -588,6 +588,9 @@ impl Executor {
         }
         let service_pattern = patterns.first().cloned().unwrap_or_else(|| "*".to_owned());
         let entrypoint_pattern = patterns.get(1).cloned().unwrap_or_else(|| "*".to_owned());
+        let message = read_config(&bytes)?;
+        self.begin_configuration(message.get_root::<config::Reader>()?)?;
+        let selected_worker = self.worker_admission;
         let raw = workerd_server::process::build_test_factory(
             &mut self.runtime,
             words,
@@ -615,9 +618,10 @@ impl Executor {
         .map_err(engine_error)?;
         let result = self
             .runtime
-            .block_on(workerd_server::entry::run_test_factory(
+            .block_on(workerd_server::entry::run_test_factory_with_admission(
                 raw,
                 (service_pattern, entrypoint_pattern),
+                selected_worker,
             ))
             .map_err(engine_error)?;
         result.map_err(engine_error)

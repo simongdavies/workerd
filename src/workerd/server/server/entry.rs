@@ -358,7 +358,19 @@ pub async fn run_test_factory(
     factory: KjOwn<ffi::WorkerFactory>,
     (service_pattern, entrypoint_pattern): (String, String),
 ) -> Result<()> {
-    let passed = run_local(factory, &mut None, false, |factory, report| {
+    run_test_factory_with_admission(factory, (service_pattern, entrypoint_pattern), None).await
+}
+
+/// Runs `workerd test` while restricting construction to the selected Worker.
+pub async fn run_test_factory_with_admission(
+    factory: KjOwn<ffi::WorkerFactory>,
+    (service_pattern, entrypoint_pattern): (String, String),
+    selected_worker: Option<u32>,
+) -> Result<()> {
+    let passed = run_local(factory, &mut None, false, |factory, report| async move {
+        if let Some(index) = selected_worker {
+            factory.restrict_to_worker(index)?;
+        }
         crate::run::test(
             factory,
             RunOptions::default(),
@@ -366,6 +378,7 @@ pub async fn run_test_factory(
             &service_pattern,
             &entrypoint_pattern,
         )
+        .await
     })
     .await?;
     if passed == Some(false) {

@@ -14,11 +14,12 @@
 #include <workerd/io/io-channels.h>
 #include <workerd/io/limit-enforcer.h>
 #include <workerd/io/observer.h>
-#include <workerd/io/tracked-wasm-instance.h>
 #include <workerd/io/tracer.h>
+#include <workerd/io/tracked-wasm-instance.h>
 #include <workerd/jsg/setup.h>
 #include <workerd/server/workerd-api.h>
 #include <workerd/util/autogate.h>
+#include <workerd/util/entropy.h>
 #include <workerd/util/stream-utils.h>
 
 #include <capnp/compat/http-over-capnp.h>
@@ -252,13 +253,8 @@ class TimerChannelImpl final: public TimerChannel {
 class EntropySource final: public kj::EntropySource {
  public:
   void generate(kj::ArrayPtr<byte> buffer) override {
-    for (auto& value: buffer) {
-      value = counter++;
-    }
+    workerd::getEntropy(buffer);
   }
-
- private:
-  byte counter = 0;
 };
 
 class LimitEnforcerImpl final: public LimitEnforcer {
@@ -586,10 +582,10 @@ struct SandboxRuntime::Impl {
       requestHeaders.addPtrPtr(header.name, header.value);
     }
     HttpResponse response;
-    auto requestBody = newMemoryInputStream(
-        kj::rc<kj::String>(kj::str(requestBodyText)).project([](auto& str) {
-          return str.asBytes();
-        }));
+    auto requestBody =
+        newMemoryInputStream(kj::rc<kj::String>(kj::str(requestBodyText)).project([](auto& str) {
+      return str.asBytes();
+    }));
     auto context = kj::refcounted<IoContext>(
         threadContext, kj::atomicAddRef(*worker), kj::none, kj::heap<LimitEnforcerImpl>());
     auto incomingRequest = kj::heap<IoContext::IncomingRequest>(kj::addRef(*context),
