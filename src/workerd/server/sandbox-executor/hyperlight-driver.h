@@ -197,108 +197,121 @@ inline int32_t hostCallI32(kj::StringPtr function, kj::ArrayPtr<const hlcall_hos
   return call.output_i32;
 }
 
-inline bool inBuffer(size_t length, size_t offset, size_t amount) {
-  return offset <= length && amount <= length - offset;
-}
-
-inline bool readU16(const uint8_t* buffer, size_t length, size_t offset, uint16_t& result) {
-  if (!inBuffer(length, offset, 2)) return false;
-  result = buffer[offset] | static_cast<uint16_t>(buffer[offset + 1]) << 8;
+// Hyperlight serializes (CallHead, Vec<WireValue>) with Postcard; keep this decoder aligned.
+inline bool takeBytes(const uint8_t* buffer, size_t length, size_t& pos, size_t n, const uint8_t*& out) {
+  if (pos > length || n > length - pos) return false;
+  out = buffer + pos;
+  pos += n;
   return true;
 }
 
-inline bool readU32(const uint8_t* buffer, size_t length, size_t offset, uint32_t& result) {
-  if (!inBuffer(length, offset, 4)) return false;
-  result = buffer[offset] | static_cast<uint32_t>(buffer[offset + 1]) << 8 |
-      static_cast<uint32_t>(buffer[offset + 2]) << 16 |
-      static_cast<uint32_t>(buffer[offset + 3]) << 24;
+inline bool readVarUInt(const uint8_t* buffer, size_t length, size_t& pos, unsigned bits, uint64_t& value) {
+  value = 0;
+  for (unsigned shift = 0; shift < bits; shift += 7) {
+    const uint8_t* p = nullptr;
+    if (!takeBytes(buffer, length, pos, 1, p)) return false;
+    auto byte = *p;
+    if (bits - shift < 7 && byte >= (1u << (bits - shift))) return false;
+    value |= static_cast<uint64_t>(byte & 0x7fu) << shift;
+    if ((byte & 0x80u) == 0) return true;
+  }
+  return false;
+}
+
+inline bool readString(const uint8_t* buffer, size_t length, size_t& pos, kj::ArrayPtr<const char>& out) {
+  uint64_t n = 0;
+  if (!readVarUInt(buffer, length, pos, 64, n)) return false;
+  if (n > static_cast<uint64_t>(SIZE_MAX)) return false;
+  const uint8_t* p = nullptr;
+  if (!takeBytes(buffer, length, pos, static_cast<size_t>(n), p)) return false;
+  out = kj::arrayPtr(reinterpret_cast<const char*>(p), static_cast<size_t>(n));
   return true;
 }
 
-inline size_t rootTable(const uint8_t* buffer, size_t length) {
-  uint32_t offset;
-  if (!readU32(buffer, length, 4, offset)) return kj::maxValue;
-  auto result = 4 + static_cast<size_t>(offset);
-  return inBuffer(length, result, 4) ? result : kj::maxValue;
-}
+inline bool extractFunctionAndArg0(const uint8_t* buffer, size_t length,
+    kj::Maybe<kj::ArrayPtr<const char>>& functionNameOut,
+    kj::Maybe<kj::ArrayPtr<const char>>& arg0Out) {
+  size_t pos = 0;
+  kj::ArrayPtr<const char> name;
+  if (!readString(buffer, length, pos, name)) return false;
+  functionNameOut = name;
 
-inline size_t vtable(const uint8_t* buffer, size_t length, size_t table) {
-  uint32_t raw;
-  if (!readU32(buffer, length, table, raw)) return kj::maxValue;
-  auto signedOffset = static_cast<int32_t>(raw);
-  if (signedOffset < 0 || static_cast<size_t>(signedOffset) > table) return kj::maxValue;
-  auto result = table - static_cast<size_t>(signedOffset);
-  return inBuffer(length, result, 4) ? result : kj::maxValue;
-}
+  const uint8_t* p = nullptr;
+  if (!takeBytes(buffer, length, pos, 1, p) || *p != 0) return false; // host flag must be false
 
-inline size_t field(const uint8_t* buffer, size_t length, size_t table, uint16_t vtableOffset) {
-  auto tableVtable = vtable(buffer, length, table);
-  uint16_t vtableSize;
-  uint16_t fieldOffset;
-  if (tableVtable == kj::maxValue || !readU16(buffer, length, tableVtable, vtableSize)) {
-    return kj::maxValue;
+  uint64_t returnType = 0;
+  if (!readVarUInt(buffer, length, pos, 32, returnType) || returnType > 10) return false;
+
+  uint64_t count = 0;
+  if (!readVarUInt(buffer, length, pos, 64, count)) return false;
+  if (count > length - pos) return false;
+
+  size_t external = 0;
+  for (uint64_t i = 0; i < count; ++i) {
+    uint64_t tag = 0;
+    if (!readVarUInt(buffer, length, pos, 32, tag)) return false;
+    switch (tag) {
+      case 0:
+      case 1: {
+        uint64_t discard = 0;
+        if (!readVarUInt(buffer, length, pos, 32, discard)) return false;
+        break;
+      }
+      case 2:
+      case 3: {
+        uint64_t discard = 0;
+        if (!readVarUInt(buffer, length, pos, 64, discard)) return false;
+        break;
+      }
+      case 4: {
+        if (!takeBytes(buffer, length, pos, 4, p)) return false;
+        break;
+      }
+      case 5: {
+        if (!takeBytes(buffer, length, pos, 8, p)) return false;
+        break;
+      }
+      case 6: {
+        kj::ArrayPtr<const char> s;
+        if (!readString(buffer, length, pos, s)) return false;
+        if (i == 0) arg0Out = s;
+        break;
+      }
+      case 7: {
+        if (!takeBytes(buffer, length, pos, 1, p) || *p > 1) return false;
+        break;
+      }
+      case 8:
+        break;
+      case 9: {
+        uint64_t bytes = 0;
+        if (!readVarUInt(buffer, length, pos, 64, bytes)) return false;
+        if (!takeBytes(buffer, length, pos, 1, p) || *p > 1) return false;
+        if (bytes > length - external) return false;
+        external += static_cast<size_t>(bytes);
+        break;
+      }
+      default:
+        return false;
+    }
   }
-  if (vtableOffset >= vtableSize) return 0;
-  if (!readU16(buffer, length, tableVtable + vtableOffset, fieldOffset)) {
-    return kj::maxValue;
-  }
-  return fieldOffset;
-}
 
-inline size_t follow(const uint8_t* buffer, size_t length, size_t table, uint16_t vtableOffset) {
-  auto fieldOffset = field(buffer, length, table, vtableOffset);
-  if (fieldOffset == 0 || fieldOffset == kj::maxValue) return fieldOffset;
-  auto pointer = table + fieldOffset;
-  uint32_t relative;
-  if (!readU32(buffer, length, pointer, relative)) return kj::maxValue;
-  auto result = pointer + static_cast<size_t>(relative);
-  return inBuffer(length, result, 4) ? result : kj::maxValue;
+  return external == length - pos;
 }
 
 inline kj::Maybe<kj::ArrayPtr<const char>> functionName(const uint8_t* buffer, size_t length) {
-  auto root = rootTable(buffer, length);
-  auto string = root == kj::maxValue ? kj::maxValue : follow(buffer, length, root, 4);
-  uint32_t stringLength;
-  if (string == 0 || string == kj::maxValue || !readU32(buffer, length, string, stringLength) ||
-      !inBuffer(length, string + 4, stringLength)) {
-    return kj::none;
-  }
-  return kj::arrayPtr(
-      reinterpret_cast<const char*>(buffer + string + 4), static_cast<size_t>(stringLength));
+  kj::Maybe<kj::ArrayPtr<const char>> fn;
+  kj::Maybe<kj::ArrayPtr<const char>> arg0;
+  if (!extractFunctionAndArg0(buffer, length, fn, arg0)) return kj::none;
+  return fn;
 }
 
 inline kj::Maybe<kj::ArrayPtr<const char>> firstStringArgument(
     const uint8_t* buffer, size_t length) {
-  auto root = rootTable(buffer, length);
-  auto parameters = root == kj::maxValue ? kj::maxValue : follow(buffer, length, root, 6);
-  uint32_t count;
-  if (parameters == 0 || parameters == kj::maxValue ||
-      !readU32(buffer, length, parameters, count) || count == 0) {
-    return kj::none;
-  }
-
-  auto firstPosition = parameters + 4;
-  uint32_t firstOffset;
-  if (!readU32(buffer, length, firstPosition, firstOffset)) return kj::none;
-  auto parameter = firstPosition + static_cast<size_t>(firstOffset);
-
-  auto typeField = field(buffer, length, parameter, 4);
-  if (typeField == 0 || typeField == kj::maxValue || !inBuffer(length, parameter + typeField, 1) ||
-      buffer[parameter + typeField] != 7) {
-    return kj::none;
-  }
-
-  auto stringHolder = follow(buffer, length, parameter, 6);
-  auto string = stringHolder == 0 || stringHolder == kj::maxValue
-      ? kj::maxValue
-      : follow(buffer, length, stringHolder, 4);
-  uint32_t stringLength;
-  if (string == 0 || string == kj::maxValue || !readU32(buffer, length, string, stringLength) ||
-      !inBuffer(length, string + 4, stringLength)) {
-    return kj::none;
-  }
-  return kj::arrayPtr(
-      reinterpret_cast<const char*>(buffer + string + 4), static_cast<size_t>(stringLength));
+  kj::Maybe<kj::ArrayPtr<const char>> fn;
+  kj::Maybe<kj::ArrayPtr<const char>> arg0;
+  if (!extractFunctionAndArg0(buffer, length, fn, arg0)) return kj::none;
+  return arg0;
 }
 
 inline bool nameEquals(const uint8_t* buffer, size_t length, kj::StringPtr expected) {
