@@ -136,7 +136,8 @@ jsg::JsValue EventTargetBootstrap::createTrustedMessageEvent(jsg::Lock& js,
     jsg::JsValue data,
     jsg::JsValue source,
     jsg::JsValue lastEventId,
-    jsg::JsValue origin) {
+    jsg::JsValue origin,
+    jsg::JsValue transferredPorts) {
   static constexpr auto kName = "createTrustedMessageEvent"_kjc;
   auto typeStr = requireType(js, type, kName);
   kj::Maybe<messageevent::MessagePort> maybeSource;
@@ -156,13 +157,22 @@ jsg::JsValue EventTargetBootstrap::createTrustedMessageEvent(jsg::Lock& js,
         origin.tryCast<jsg::JsString>(), TypeError, kName, "() expects a string origin")
                       .toString(js);
   }
+  kj::Array<messageevent::MessagePort> ports;
+  if (!transferredPorts.isUndefined()) {
+    auto list = KJ_ASSERT_NONNULL(transferredPorts.tryCast<jsg::JsArray>());
+    auto builder = kj::heapArrayBuilder<messageevent::MessagePort>(list.size());
+    for (uint32_t i = 0; i < list.size(); ++i) {
+      builder.add(KJ_ASSERT_NONNULL(messageevent::MessagePort::tryFrom(js, list.get(js, i))));
+    }
+    ports = builder.finish();
+  }
 
   // MessageEvent is registered in EW_EVENTS_ISOLATE_TYPES alongside EventTarget.
   auto& handler = KJ_ASSERT_NONNULL(js.tryGetTypeHandler<jsg::Ref<MessageEvent>>(),
       "MessageEvent is missing from the isolate type list");
   return jsg::JsValue(handler.wrap(js,
       js.alloc<MessageEvent>(js, kj::mv(typeStr), data, kj::mv(lastEventIdStr), kj::mv(maybeSource),
-          MessageEvent::SerializedOrigin{kj::mv(maybeOrigin)})));
+          MessageEvent::SerializedOrigin{kj::mv(maybeOrigin)}, kj::mv(ports))));
 }
 
 jsg::JsValue EventTargetBootstrap::createTrustedOpenEvent(jsg::Lock& js) {

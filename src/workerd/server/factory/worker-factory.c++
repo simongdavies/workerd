@@ -271,6 +271,13 @@ void factory_set_worker_admission(
   impl.workerAdmission = kj::mv(admission);
 }
 
+void setWorkerStorageDirectory(const WorkerFactory& factory, kj::Rc<Directory> directory) {
+  auto& impl = factory.getImpl();
+  KJ_REQUIRE(!impl.workerCreationStarted && impl.workerStorageDirectory == kj::none,
+      "Worker storage must be selected once, before any Worker startup");
+  impl.workerStorageDirectory = kj::mv(directory);
+}
+
 Worker::Actor::Id normalizeActorId(Worker::Actor::Id id) {
   KJ_IF_SOME(doId, id.tryGet<kj::Own<ActorIdFactory::ActorId>>()) {
     KJ_IF_SOME(name, doId->getName()) {
@@ -1711,8 +1718,14 @@ kj::Promise<kj::Own<CompiledWorker>> compileWorker(const WorkerFactory& constFac
       .wall_ns = now.wall_ns - start.wall_ns, .cpu_ns = now.cpu_ns - start.cpu_ns};
   };
 
-  // The file system roots use their defaults; the config does not expose mount points.
-  auto workerFs = newWorkerFileSystem(kj::heap<FsMap>(), getBundleDirectory(workerSource));
+  kj::Maybe<kj::Rc<Directory>> storage;
+  if (!impl->isDynamic) {
+    KJ_IF_SOME(directory, factory.workerStorageDirectory) {
+      storage = directory.addRef();
+    }
+  }
+  auto workerFs = newWorkerFileSystem(kj::heap<FsMap>(), getBundleDirectory(workerSource),
+      kj::heap<VirtualFileSystem::Observer>(), kj::mv(storage));
 
   KJ_REQUIRE(experimental || moduleFallback == kj::none,
       "The module fallback service is an experimental feature. "

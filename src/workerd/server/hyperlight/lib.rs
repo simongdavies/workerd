@@ -12,10 +12,13 @@ pub use workerd_capnp as schema;
 
 #[cfg(target_os = "linux")]
 mod artifact;
+mod demo;
+mod demo_storage;
 mod finite;
 mod framing;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod ingress;
+mod queue_event;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use ingress::AdmittedConnection;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -418,6 +421,40 @@ impl Executor {
             .map_err(engine_error)
     }
 
+    #[allow(unsafe_code, reason = "invokes the cxx queue-event bridge")]
+    pub(crate) fn run_queue(
+        &mut self,
+        queue_name: String,
+        messages: Vec<queue_event::bridge::QueueEventMessage>,
+        metadata: queue_event::bridge::QueueEventMetadata,
+    ) -> Result<queue_event::bridge::QueueEventResult> {
+        let channel = Rc::clone(
+            &self
+                .configured
+                .as_ref()
+                .context("executor is not configured")?
+                .socket
+                .channel,
+        );
+        self.runtime
+            .block_on(async move {
+                let request_metadata = ffi::new_request_metadata(KjMaybe::None, KjMaybe::None);
+                let mut target = channel.start_request(request_metadata)?;
+                // SAFETY: the future borrows the worker interface and queue inputs until completion.
+                unsafe {
+                    queue_event::bridge::run_queue(
+                        target.as_mut(),
+                        &queue_name,
+                        &messages,
+                        &metadata,
+                    )
+                }
+                .await
+            })
+            .map_err(engine_error)?
+            .map_err(engine_error)
+    }
+
     /// Owns one existing custom event through completion on the Config-selected service.
     pub fn custom_event(
         &mut self,
@@ -484,8 +521,8 @@ impl Executor {
         let Some((name, argument)) = protocol::decode_string_call(frame, capacity, names)? else {
             return Ok(None);
         };
-        let limit = self.max_response_bytes()?;
         let response = handle(self, &name, argument)?;
+        let limit = self.max_response_bytes()?;
         if response.len() > limit {
             bail!("registered call result exceeds the configured response budget");
         }
@@ -676,6 +713,16 @@ impl Executor {
     }
 
     fn configure(&mut self, bytes: &[u8], socket_name: &str, reply_limit: usize) -> Result<()> {
+        self.configure_with_storage(bytes, socket_name, reply_limit, &[])
+    }
+
+    fn configure_with_storage(
+        &mut self,
+        bytes: &[u8],
+        socket_name: &str,
+        reply_limit: usize,
+        storage: &[demo_storage::bridge::StorageMount],
+    ) -> Result<()> {
         if self.configure_started {
             bail!("executor configuration may be attempted only once");
         }
@@ -698,6 +745,9 @@ impl Executor {
         let partition = self.take_worker_partition(config)?;
         let factory = workerd_server::process::build_factory(&mut self.runtime, words, options())
             .map_err(engine_error)?;
+        if !storage.is_empty() {
+            demo_storage::bridge::install_demo_storage(&factory, storage).map_err(engine_error)?;
+        }
         let factory = Factory::new(factory);
         let factory = Rc::new(match self.actor_storage.take() {
             Some(provider) => factory.with_actor_storage_provider(provider),
@@ -976,7 +1026,9 @@ pub fn run_with_services(
 /// Opens the standard call queue after all trusted embedding options have been installed.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub fn run_with_executor(executor: Executor) -> Result<()> {
+    eprintln!("HL-STARTUP-DIAG: opening /dev/hlcall");
     let queue = queue::Queue::open()?;
+    eprintln!("HL-STARTUP-DIAG: /dev/hlcall opened");
     run_executor(queue, executor)
 }
 
@@ -1012,6 +1064,32 @@ pub fn run_with_executor_and_calls(
     validate_registered_names(names)?;
     let queue = queue::Queue::open()?;
     run_executor_with_calls(queue, executor, names, handle)
+}
+
+/// Serves the Workerd demo's existing JSON init/fetch contract over named calls.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub fn run_with_demo_protocol(executor: Executor) -> Result<()> {
+    run_with_executor_and_calls(
+        executor,
+        &[
+            "init",
+            "fetch_json",
+            "scheduled",
+            "queue",
+            "runtime_capabilities",
+            "checkpoint",
+        ],
+        |executor, name, argument| {
+            let response = demo::dispatch(executor, name, &argument)?;
+            if let Some(response) = response {
+                use std::io::Write;
+                let mut stdout = std::io::stdout().lock();
+                stdout.write_all(&response)?;
+                stdout.write_all(b"\n")?;
+            }
+            Ok(Vec::new())
+        },
+    )
 }
 
 fn validate_registered_names(names: &[&str]) -> Result<()> {
@@ -1078,7 +1156,10 @@ fn run_calls(
                 queue.complete(0, &response)?;
                 continue;
             }
-            Ok(None) => protocol::decode(frame, capacity),
+            Ok(None) if names.is_empty() => protocol::decode(frame, capacity),
+            Ok(None) => Err(anyhow::anyhow!(
+                "unregistered call in the selected executor protocol"
+            )),
             Err(error) => Err(error),
         };
         let result = call.and_then(|call| {

@@ -29,13 +29,32 @@ wd_rust_crate(
             "main.rs",
         ],
     ),
+    cxx_bridge_srcs = [
+        "demo_fetch.rs",
+        "demo_storage.rs",
+        "queue_event.rs",
+    ],
+    cxx_bridge_deps = {
+        "demo_fetch.rs": ["//src/rust/kj:http.rs@cxx"],
+        "demo_storage.rs": [
+            "//src/workerd/server/factory:worker-factory-hdrs",
+            "//src/workerd/server/server:bridge.rs@cxx",
+        ],
+        "queue_event.rs": [
+            "//src/rust/worker:ffi.rs@cxx",
+            "//src/workerd/io:io",
+        ],
+    },
     proc_macro_deps = ["@crates_vendor//async-trait"],
+    link_deps = [
+        ":demo-fetch-bridge",
+        ":demo-storage-bridge",
+        ":queue-event-bridge",
+    ],
     test_size = "medium",
     visibility = ["//visibility:public"],
     deps = [
-        "//src/rust/cxx",
         "//src/rust/cxx/kj-hyper",
-        "//src/rust/cxx/kj-rs",
         "//src/rust/cxx/kj-rs-io",
         "//src/rust/cxx/kj-rs-tokio",
         "//src/rust/kj",
@@ -43,6 +62,7 @@ wd_rust_crate(
         "//src/workerd/server:workerd_capnp_rust",
         "//src/workerd/server/server:workerd-server",
         "@crates_vendor//anyhow",
+        "@crates_vendor//base64",
         "@crates_vendor//bytes",
         "@crates_vendor//capnp",
         "@crates_vendor//flatbuffers",
@@ -51,11 +71,46 @@ wd_rust_crate(
         "@crates_vendor//hyperlight-common",
         "@crates_vendor//libc",
         "@crates_vendor//ring",
+        "@crates_vendor//serde",
+        "@crates_vendor//serde_json",
         "@crates_vendor//tokio",
     ] + select({
         "@platforms//os:linux": ["@crates_vendor//nix"],
         "//conditions:default": [],
     }),
+)
+
+wd_cc_library(
+    name = "demo-fetch-bridge",
+    srcs = ["demo-fetch.c++"],
+    hdrs = ["demo-fetch.h"],
+    deps = [
+        ":demo_fetch.rs@cxx",
+        "//src/rust/kj:http.rs@cxx",
+    ],
+)
+
+wd_cc_library(
+    name = "demo-storage-bridge",
+    srcs = ["demo-host-fs.c++"],
+    hdrs = ["demo-host-fs.h"],
+    deps = [
+        ":demo_storage.rs@cxx",
+        "//src/workerd/io:io",
+        "//src/workerd/server/factory:worker-factory",
+        "//src/workerd/server/factory:worker-factory-hdrs",
+    ],
+)
+
+wd_cc_library(
+    name = "queue-event-bridge",
+    srcs = ["queue_event.c++"],
+    hdrs = ["queue_event.h"],
+    deps = [
+        ":queue_event.rs@cxx",
+        "//src/rust/worker:bridge",
+        "//src/workerd/io:io",
+    ],
 )
 
 wd_rust_binary(

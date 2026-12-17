@@ -56,9 +56,9 @@
 //   An Event as the runtime fires one: isTrusted, neither bubbling nor
 //   cancelable.
 //
-// createTrustedMessageEvent(type, data, source, lastEventId?, origin?)
+// createTrustedMessageEvent(type, data, source, lastEventId?, origin?, ports?)
 //   A MessageEvent as the runtime fires one: isTrusted, `data` as is (not
-//   cloned), no ports, `source` (a MessagePort or null), `lastEventId` (the
+//   cloned), optional transferred ports, `source` (a MessagePort or null), `lastEventId` (the
 //   empty string when omitted) and `origin` (a serialized origin; null when
 //   omitted).
 //

@@ -69,9 +69,16 @@ jsg::JsValue createUVException(jsg::Lock& js,
 
 // This is an intentionally truncated list of the error codes that Node.js/libuv
 // uses. We won't need all of the error codes that libuv uses.
+#ifdef EDQUOT
+#define UV_QUOTA_ERRNO(V) V(EDQUOT, "disk quota exceeded")
+#else
+#define UV_QUOTA_ERRNO(V)
+#endif
+
 #define UV_ERRNO_MAP(V)                                                                            \
   V(EACCES, "permission denied")                                                                   \
   V(EBADF, "bad file descriptor")                                                                  \
+  UV_QUOTA_ERRNO(V)                                                                                \
   V(EEXIST, "file already exists")                                                                 \
   V(EFBIG, "file too large")                                                                       \
   V(EINVAL, "invalid argument")                                                                    \

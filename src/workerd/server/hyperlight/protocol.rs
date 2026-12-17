@@ -38,6 +38,111 @@ pub enum Call {
 
 struct External<'a>(&'a [u8]);
 
+struct PostcardCall<'a> {
+    name: &'a str,
+    host: bool,
+    return_type: u64,
+    strings: Vec<Option<&'a str>>,
+    external_length: usize,
+}
+
+impl<'a> PostcardCall<'a> {
+    fn parse(frame: &'a [u8]) -> Option<Self> {
+        let mut reader = PostcardReader(frame);
+        let name = reader.string()?;
+        let host = match reader.take(1)?[0] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let return_type = reader.uint(32)?;
+        if return_type > 10 {
+            return None;
+        }
+        let count = usize::try_from(reader.uint(64)?).ok()?;
+        if count > reader.0.len() {
+            return None;
+        }
+
+        let mut strings = Vec::with_capacity(count);
+        let mut external_length = 0usize;
+        for _ in 0..count {
+            let string = match reader.uint(32)? {
+                0 | 1 => {
+                    reader.uint(32)?;
+                    None
+                }
+                2 | 3 => {
+                    reader.uint(64)?;
+                    None
+                }
+                4 => {
+                    reader.take(4)?;
+                    None
+                }
+                5 => {
+                    reader.take(8)?;
+                    None
+                }
+                6 => Some(reader.string()?),
+                7 => {
+                    if reader.take(1)?[0] > 1 {
+                        return None;
+                    }
+                    None
+                }
+                9 => {
+                    external_length =
+                        external_length.checked_add(usize::try_from(reader.uint(64)?).ok()?)?;
+                    if reader.take(1)?[0] > 1 {
+                        return None;
+                    }
+                    None
+                }
+                _ => return None,
+            };
+            strings.push(string);
+        }
+        (reader.0.len() == external_length).then_some(Self {
+            name,
+            host,
+            return_type,
+            strings,
+            external_length,
+        })
+    }
+}
+
+struct PostcardReader<'a>(&'a [u8]);
+
+impl<'a> PostcardReader<'a> {
+    fn take(&mut self, length: usize) -> Option<&'a [u8]> {
+        let (value, rest) = self.0.split_at_checked(length)?;
+        self.0 = rest;
+        Some(value)
+    }
+
+    fn uint(&mut self, bits: u32) -> Option<u64> {
+        let mut value = 0;
+        for shift in (0..bits).step_by(7) {
+            let byte = self.take(1)?[0];
+            if bits - shift < 7 && u32::from(byte) >= (1 << (bits - shift)) {
+                return None;
+            }
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+        }
+        None
+    }
+
+    fn string(&mut self) -> Option<&'a str> {
+        let length = usize::try_from(self.uint(64)?).ok()?;
+        std::str::from_utf8(self.take(length)?).ok()
+    }
+}
+
 pub(crate) fn validate_artifact_bounds(length: usize, budget: usize) -> Result<()> {
     if length == 0
         || !length.is_multiple_of(8)
@@ -168,40 +273,32 @@ pub fn decode_string_call(
     capacity: usize,
     names: &[&str],
 ) -> Result<Option<(String, String)>> {
-    if frame.len() > capacity || frame.len() < 4 {
+    if frame.len() > capacity {
         bail!("invalid Hyperlight call length");
     }
-    let length = usize::try_from(u32::from_le_bytes(frame[..4].try_into()?))?
-        .checked_add(4)
-        .filter(|&length| length <= frame.len())
-        .context("truncated Hyperlight control buffer")?;
-    let (control, external) = frame.split_at(length);
-    let call = FunctionCall::decode(control, &mut External(external))?;
-    if !names.contains(&call.function_name.as_str()) {
+    let Some(call) = PostcardCall::parse(frame) else {
+        bail!("invalid Hyperlight Postcard call");
+    };
+    if !names.contains(&call.name) {
         return Ok(None);
     }
-    if call.function_call_type() != FunctionCallType::Guest
-        || call.expected_return_type != ReturnType::Void
-    {
-        bail!("registered call expects a guest call with a void SDK return");
+    if call.host || call.return_type != 9 {
+        bail!("registered call expects a guest call with a VecBytes SDK return");
     }
-    let parameters = call
-        .parameters
-        .context("missing registered call argument")?;
-    if parameters.len() != 1 || !external.is_empty() {
+    if call.strings.len() != 1 || call.external_length != 0 {
         bail!("registered call requires exactly one String and no external bytes");
     }
-    let Some(ParameterValue::String(value)) = parameters.into_iter().next() else {
+    let Some(value) = call.strings[0] else {
         bail!("registered call requires a String");
     };
     if value
         .len()
-        .checked_add(call.function_name.len())
+        .checked_add(call.name.len())
         .is_none_or(|n| n > frame.len())
     {
         bail!("registered call owned values exceed input budget");
     }
-    Ok(Some((call.function_name, value)))
+    Ok(Some((call.name.to_owned(), value.to_owned())))
 }
 
 pub fn decode(frame: &[u8], capacity: usize) -> Result<Call> {

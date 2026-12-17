@@ -1,7 +1,8 @@
 'use strict';
 
 // MessageChannel and MessagePort, an approximation of the HTML standard's
-// that departs from it as follows:
+// that preserves the following historical behavior without
+// message_port_standard_semantics:
 //
 // - Transfer lists are not supported. postMessage() converts and reads its
 //   options but throws for a non-empty list, and a port cannot be
@@ -22,8 +23,10 @@
 //   that event. A port whose peer is collected closes without one, when it
 //   next looks for the peer (posting, closing, starting, or a change in its
 //   'message' listeners), at a time that depends on the collector.
-// - Unlike in Node.js, an open port keeps nothing running, though closing
-//   ports when done with them is still best.
+// With the flag, ports can be transferred within the isolate, along with
+// ArrayBuffers. Only start() and assigning onmessage enable the receiver,
+// listener exceptions are reported without another event, and close events
+// only fire on the peer. An open port never keeps a Worker running.
 //
 // Some webmessaging WPTs fail because of these, and many more need windows,
 // workers or BroadcastChannel; src/wpt/webmessaging-test.ts records which
@@ -75,11 +78,15 @@ import type {
 const {
   ArrayIsArray,
   ArrayPrototypePush,
+  ArrayPrototypeShift,
+  DOMException,
   Error,
   EventTargetPrototype,
   ObjectDefineProperties,
   ObjectGetOwnPropertyDescriptor,
   ObjectSetPrototypeOf,
+  SafeMap,
+  SafeSet,
   Symbol,
   TypeError,
   WeakRef,
@@ -87,6 +94,7 @@ const {
 } = primordials;
 
 const { cloneMessageData, getPrivateSymbol, queueReaction } = utils;
+const kStandard = utils.getCompatFlags()['message_port_standard_semantics'];
 
 const {
   EventTarget,
@@ -120,37 +128,31 @@ const kMessagePortBrand = getPrivateSymbol('workerd:MessagePort');
 // Lets MessageChannel construct the ports that `new MessagePort()` refuses.
 const kConstructPort: symbol = Symbol('kConstructPort');
 
-// Called with each element a transfer list is read for; see below.
-function ignoreElement(_element: unknown): void {}
-
-// The number of elements in a transfer list, converted as JSG converts a
-// sequence<any>: every element is read, so a getter on one runs.
-function transferListLength(list: unknown[]): number {
-  const length = list.length;
-  for (let i = 0; i < length; i++) {
-    ignoreElement(list[i]);
-  }
-  return length;
-}
-
 // Converts postMessage()'s second argument, an optional
-// `(sequence<any> or PostMessageOptions)`, as JSG converts such a union, and
-// reports whether it names anything to transfer.
-function hasTransfer(options: unknown): boolean {
-  if (options === undefined || options === null) return false;
+// `(sequence<any> or PostMessageOptions)`, as JSG converts such a union.
+function transferList(options: unknown): unknown[] {
+  if (options === undefined || options === null) return [];
+  let list: unknown[];
   if (ArrayIsArray(options)) {
-    return transferListLength(options as unknown[]) > 0;
+    list = options as unknown[];
+  } else {
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw new TypeError(kBadOptions);
+    }
+    const transfer = (options as { transfer?: unknown }).transfer;
+    if (transfer === undefined) return [];
+    if (!ArrayIsArray(transfer)) throw new TypeError(kBadTransfer);
+    list = transfer as unknown[];
   }
-  if (typeof options !== 'object' && typeof options !== 'function') {
-    throw new TypeError(kBadOptions);
-  }
-  const transfer = (options as { transfer?: unknown }).transfer;
-  if (transfer === undefined) return false;
-  if (!ArrayIsArray(transfer)) throw new TypeError(kBadTransfer);
-  return transferListLength(transfer as unknown[]) > 0;
+  // Read every element before validating, including on the legacy path.
+  const result: unknown[] = [];
+  const length = list.length;
+  for (let i = 0; i < length; i++) ArrayPrototypePush(result, list[i]);
+  return result;
 }
 
 type PortState = 'pending' | 'started' | 'closed';
+type QueuedMessage = { data: unknown; ports?: MessagePort[] };
 
 // Binds two new ports so that each delivers what is posted to the other.
 let entangle: (port1: MessagePort, port2: MessagePort) => void;
@@ -169,8 +171,13 @@ EventTargetHeritage.prototype = EventTargetPrototype;
 
 class MessagePort extends (EventTargetHeritage as unknown as typeof EventTarget) {
   #state: PortState = 'pending';
-  #pending: unknown[] = [];
+  #pending: QueuedMessage[] = [];
+  #deliveryScheduled = false;
   #peer: WeakRef<MessagePort> | undefined = undefined;
+
+  static #isPort(value: unknown): value is MessagePort {
+    return typeof value === 'object' && value !== null && #state in value;
+  }
 
   static {
     entangle = (port1, port2): void => {
@@ -178,11 +185,7 @@ class MessagePort extends (EventTargetHeritage as unknown as typeof EventTarget)
       port2.#peer = new WeakRef(port1);
     };
     requirePort = (receiver): void => {
-      if (
-        typeof receiver !== 'object' ||
-        receiver === null ||
-        !(#state in receiver)
-      ) {
+      if (!MessagePort.#isPort(receiver)) {
         throw new TypeError(kIllegalInvocation);
       }
     };
@@ -192,19 +195,90 @@ class MessagePort extends (EventTargetHeritage as unknown as typeof EventTarget)
     if (token !== kConstructPort) throw new TypeError('Illegal constructor');
     super();
     (this as unknown as Record<symbol, unknown>)[kMessagePortBrand] = true;
-    setListenerCountHook(this, 'message', (_type, count) => {
-      this.#listenerCountChanged(count);
-    });
+    if (!kStandard) {
+      setListenerCountHook(this, 'message', (_type, count) => {
+        this.#listenerCountChanged(count);
+      });
+    }
   }
 
   postMessage(data?: unknown, options?: unknown): void {
     requirePort(this);
-    if (hasTransfer(options)) throw new Error('Transfer list is not supported');
+    const list = transferList(options);
+    if (list.length !== 0) {
+      if (!kStandard) throw new Error('Transfer list is not supported');
+      this.#postWithTransfer(data, list);
+      return;
+    }
     // Serialized first, even with no live peer: a value that cannot be
     // cloned throws whether or not anything would receive it.
     const clone = cloneMessageData(data);
     const peer = this.#livePeer();
-    if (peer !== undefined) peer.#deliver(clone);
+    if (peer !== undefined) peer.#deliver({ data: clone });
+  }
+
+  #postWithTransfer(data: unknown, list: unknown[]): void {
+    const seen = new SafeSet() as Set<unknown>;
+    const replacements = new SafeMap() as Map<MessagePort, MessagePort>;
+    const sources: MessagePort[] = [];
+    const peers: MessagePort[] = [];
+    const destinations: MessagePort[] = [];
+    const buffers: unknown[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (seen.has(item)) {
+        throw new DOMException('Duplicate transfer list entry.', 'DataCloneError');
+      }
+      seen.add(item);
+      if (!MessagePort.#isPort(item)) {
+        ArrayPrototypePush(buffers, item);
+        continue;
+      }
+      if (item === this) {
+        throw new DOMException('A port cannot transfer itself.', 'DataCloneError');
+      }
+      const peer = item.#livePeer();
+      if (peer === undefined) {
+        throw new DOMException(
+          'A closed or detached port cannot be transferred.',
+          'DataCloneError'
+        );
+      }
+      const replacement = new MessagePort(kConstructPort);
+      replacements.set(item, replacement);
+      ArrayPrototypePush(sources, item);
+      ArrayPrototypePush(peers, peer);
+      ArrayPrototypePush(destinations, replacement);
+    }
+
+    // Serialization can invoke getters. Check every entanglement again before
+    // detaching anything, so nested calls cannot partially transfer this list.
+    const validate = (): void => {
+      for (let i = 0; i < sources.length; i++) {
+        if (sources[i]!.#livePeer() !== peers[i]) {
+          throw new DOMException(
+            'MessagePort entanglement changed during serialization.',
+            'DataCloneError'
+          );
+        }
+      }
+    };
+    const dataClone = cloneMessageData(data, sources, destinations, buffers, validate);
+    validate();
+    const recipient = this.#livePeer();
+
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i]!;
+      destinations[i]!.#pending = source.#pending;
+      source.#closeQuietly();
+    }
+    for (let i = 0; i < sources.length; i++) {
+      const peer = peers[i]!;
+      entangle(destinations[i]!, replacements.get(peer) ?? peer);
+    }
+    if (recipient !== undefined && !replacements.has(recipient)) {
+      recipient.#deliver({ data: dataClone, ports: destinations });
+    }
   }
 
   close(): void {
@@ -225,9 +299,11 @@ class MessagePort extends (EventTargetHeritage as unknown as typeof EventTarget)
 
   set onmessage(value: unknown) {
     requirePort(this);
-    // The attribute's trampoline flows through the listener-count hook,
-    // which starts and stops the port.
     setEventHandlerAttribute(this, 'message', value);
+    if (kStandard && value !== null &&
+        (typeof value === 'object' || typeof value === 'function')) {
+      this.#start();
+    }
   }
 
   // The peer, or undefined once this port is closed. A peer that has been
@@ -249,6 +325,13 @@ class MessagePort extends (EventTargetHeritage as unknown as typeof EventTarget)
     const peer = this.#livePeer();
     if (this.#state === 'closed') return;
     this.#closeQuietly();
+    if (kStandard) {
+      if (peer !== undefined) {
+        peer.#closeQuietly();
+        dispatchEvent(peer, createTrustedEvent('close'), 'report');
+      }
+      return;
+    }
     // The peer's 'close' event fires first; a throw from its listeners ends
     // this close().
     if (peer !== undefined) peer.#close();
@@ -257,13 +340,17 @@ class MessagePort extends (EventTargetHeritage as unknown as typeof EventTarget)
 
   #start(): void {
     if (this.#state !== 'pending') return;
+    this.#state = 'started';
+    if (kStandard) {
+      this.#scheduleDelivery();
+      return;
+    }
     const list = this.#pending;
     this.#pending = [];
-    this.#state = 'started';
     // Deferred, as Node.js defers it, and delivered in one reaction.
     queueReaction(() => {
       for (let i = 0; i < list.length; i++) {
-        this.#dispatchMessage(list[i]);
+        this.#dispatchMessage(list[i]!);
       }
     });
   }
@@ -278,18 +365,47 @@ class MessagePort extends (EventTargetHeritage as unknown as typeof EventTarget)
     // Closed is terminal: listener changes never restart the port.
   }
 
-  #deliver(value: unknown): void {
+  #scheduleDelivery(): void {
+    if (this.#state !== 'started' || this.#deliveryScheduled || this.#pending.length === 0) {
+      return;
+    }
+    this.#deliveryScheduled = true;
+    queueReaction(() => {
+      this.#deliveryScheduled = false;
+      if (this.#state !== 'started') return;
+      const message = ArrayPrototypeShift(this.#pending) as QueuedMessage;
+      this.#scheduleDelivery();
+      this.#dispatchMessage(message);
+    });
+  }
+
+  #deliver(message: QueuedMessage): void {
+    if (kStandard) {
+      if (this.#state !== 'closed') {
+        ArrayPrototypePush(this.#pending, message);
+        this.#scheduleDelivery();
+      }
+      return;
+    }
     if (this.#state === 'pending') {
-      ArrayPrototypePush(this.#pending, value);
+      ArrayPrototypePush(this.#pending, message);
     } else if (this.#state === 'started') {
       queueReaction(() => {
-        this.#dispatchMessage(value);
+        this.#dispatchMessage(message);
       });
     }
     // A closed port drops the message.
   }
 
-  #dispatchMessage(value: unknown): void {
+  #dispatchMessage({ data: value, ports }: QueuedMessage): void {
+    if (kStandard) {
+      dispatchEvent(
+        this,
+        createTrustedMessageEvent('message', value, null, '', '', ports),
+        'report'
+      );
+      return;
+    }
     const policy: ExceptionPolicy = effectiveExceptionPolicy('report');
     if (policy === 'propagate') {
       // Without spec_compliant_dispatch_exceptions: the first throwing

@@ -12,6 +12,7 @@ wd_rust_crate(
         "http.rs",
         "io.rs",
     ],
+    cxx_bridge_visibility = ["//src/workerd/server/hyperlight:__pkg__"],
     link_deps = [
         ":ffi",
     ],

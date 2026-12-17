@@ -21,6 +21,7 @@
 #include <workerd/io/container.capnp.h>
 #include <workerd/io/io-channels.h>
 #include <workerd/io/request-tracker.h>
+#include <workerd/io/worker-fs.h>
 #include <workerd/io/worker.h>
 #include <workerd/jsg/exception.h>
 #include <workerd/rust/kj/ffi.h>
@@ -196,6 +197,8 @@ bool factory_experimental(const WorkerFactory& factory);
 bool factory_tail_workers(const WorkerFactory& factory);
 void factory_set_worker_admission(
     const WorkerFactory& factory, ::rust::Box<WorkerAdmission> admission);
+// Embedders may supply an admitted /storage root before creating any worker.
+void setWorkerStorageDirectory(const WorkerFactory& factory, kj::Rc<Directory> directory);
 kj::Rc<RequestContext> new_request_context(::rust::Box<RequestContextHandle> value);
 ::rust::Box<RequestContextHandle> request_context_value(const RequestContext& context);
 kj::Maybe<kj::Rc<RequestContext>> request_metadata_context(RequestMetadata& metadata);

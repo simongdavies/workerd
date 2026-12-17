@@ -203,6 +203,12 @@ class Serializer final: v8::ValueSerializer::Delegate {
         jsg::Lock& js, jsg::Serializer& serializer, v8::Local<v8::Object> object) {
       return false;
     }
+
+    // When cloning in the same isolate, identifies an already-admitted host object
+    // in the matching deserializer's in-memory table. Never used with persistent data.
+    virtual kj::Maybe<uint32_t> findLocalReference(v8::Local<v8::Object> object) {
+      return kj::none;
+    }
   };
 
   struct Options {
@@ -273,6 +279,10 @@ class Serializer final: v8::ValueSerializer::Delegate {
   // detached content will show up as part of `Released`, where it should then be delivered to the
   // Deserializer later.
   void transfer(Lock& js, const JsValue& value);
+
+  bool hasSharedArrayBuffers() const {
+    return sharedBackingStores.size() != 0;
+  }
 
   Released release();
 
@@ -408,6 +418,10 @@ class Deserializer final: v8::ValueDeserializer::Delegate {
   class ExternalHandler {
    public:
     virtual ~ExternalHandler() noexcept(false) = 0;
+
+    virtual kj::Maybe<v8::Local<v8::Object>> readLocalReference(uint32_t index) {
+      return kj::none;
+    }
   };
 
   struct Options {

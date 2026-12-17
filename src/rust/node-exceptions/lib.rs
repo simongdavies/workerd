@@ -187,9 +187,9 @@ fn create_node_exception_impl<'s>(
 /// `UV_##code = -code` constant. Using `libc` errno constants keeps the numeric
 /// values in sync with the C++ side across platforms.
 macro_rules! uv_errno_map {
-    ($($name:ident => $message:literal),* $(,)?) => {
+    ($($(#[$attr:meta])* $name:ident => $message:literal),* $(,)?) => {
         const UV_ERRNO_MAP: &[(i32, &str, &str)] = &[
-            $((-libc::$name, stringify!($name), $message)),*
+            $($(#[$attr])* (-libc::$name, stringify!($name), $message)),*
         ];
     };
 }
@@ -197,6 +197,8 @@ macro_rules! uv_errno_map {
 uv_errno_map! {
     EACCES => "permission denied",
     EBADF => "bad file descriptor",
+    #[cfg(unix)]
+    EDQUOT => "disk quota exceeded",
     EEXIST => "file already exists",
     EFBIG => "file too large",
     EINVAL => "invalid argument",

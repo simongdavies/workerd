@@ -63,6 +63,88 @@ kj::Exception makeNeuterException(NeuterReason reason) {
 
 }  // namespace
 
+kj::Maybe<jsg::JsValue> WorkerGlobalScope::getOnError(jsg::Lock& js) {
+  return getEventHandlerAttribute(js, "error"_kj);
+}
+
+void WorkerGlobalScope::setOnError(
+    jsg::Lock& js, jsg::Optional<kj::OneOf<OnErrorHandler, jsg::JsValue>> handler) {
+  KJ_IF_SOME(value, handler) {
+    KJ_SWITCH_ONEOF(value) {
+      KJ_CASE_ONEOF(fn, OnErrorHandler) {
+        auto assigned = jsg::JsValue(
+            KJ_ASSERT_NONNULL(fn.tryGetHandle(js.v8Isolate), "handler function has no wrapper"));
+        fn.setReceiver(js.v8Ref<v8::Value>(js.v8Context()->Global()));
+        auto callback = HandlerFunction(JSG_VISITABLE_LAMBDA((fn = kj::mv(fn)), (fn),
+            (jsg::Lock & js, jsg::Ref<Event> event) mutable->jsg::Optional<jsg::Value> {
+              auto* error = dynamic_cast<ErrorEvent*>(event.get());
+              kj::Vector<jsg::Value> args(error == nullptr ? 1 : 5);
+              if (error == nullptr) {
+                args.add(js.v8Ref<v8::Value>(
+                    KJ_ASSERT_NONNULL(event.tryGetHandle(js), "dispatched event has no wrapper")));
+              } else {
+                args.add(js.v8Ref<v8::Value>(js.str(error->getMessage())));
+                args.add(js.v8Ref<v8::Value>(js.str(error->getFilename())));
+                args.add(js.v8Ref<v8::Value>(js.num(error->getLineno())));
+                args.add(js.v8Ref<v8::Value>(js.num(error->getColno())));
+                args.add(js.v8Ref<v8::Value>(error->getError(js)));
+              }
+              KJ_IF_SOME(result, fn(js, jsg::Arguments(args.releaseAsArray()))) {
+                auto handle = result.getHandle(js);
+                if (error == nullptr ? handle->IsFalse() : handle->IsTrue()) {
+                  event->preventDefault();
+                }
+              } else {
+              }
+              return kj::none;
+            }));
+        setCallableEventHandlerAttribute(js, "error"_kj, assigned, kj::mv(callback));
+        return;
+      }
+      KJ_CASE_ONEOF(other, jsg::JsValue) {
+        setEventHandlerAttribute(js, "error"_kj, kj::OneOf<HandlerFunction, jsg::JsValue>(other));
+        return;
+      }
+    }
+  }
+  setEventHandlerAttribute(js, "error"_kj, kj::none);
+}
+
+void WorkerGlobalScope::setPromiseRejectionEventHandler(
+    jsg::Lock& js, kj::StringPtr type, EventHandlerValue handler) {
+  KJ_IF_SOME(value, handler) {
+    KJ_IF_SOME(fn, value.tryGet<HandlerFunction>()) {
+      auto assigned = jsg::JsValue(
+          KJ_ASSERT_NONNULL(fn.tryGetHandle(js.v8Isolate), "handler function has no wrapper"));
+      fn.setReceiver(js.v8Ref<v8::Value>(js.v8Context()->Global()));
+      auto callback = HandlerFunction(JSG_VISITABLE_LAMBDA((fn = kj::mv(fn)), (fn),
+          (jsg::Lock & js, jsg::Ref<Event> event) mutable->jsg::Optional<jsg::Value> {
+            std::ignore = fn(js, kj::mv(event));
+            return kj::none;
+          }));
+      setCallableEventHandlerAttribute(js, type, assigned, kj::mv(callback));
+      return;
+    }
+  }
+  setEventHandlerAttribute(js, type, kj::mv(handler));
+}
+
+kj::Maybe<jsg::JsValue> WorkerGlobalScope::getOnUnhandledRejection(jsg::Lock& js) {
+  return getEventHandlerAttribute(js, "unhandledrejection"_kj);
+}
+
+void WorkerGlobalScope::setOnUnhandledRejection(jsg::Lock& js, EventHandlerValue handler) {
+  setPromiseRejectionEventHandler(js, "unhandledrejection"_kj, kj::mv(handler));
+}
+
+kj::Maybe<jsg::JsValue> WorkerGlobalScope::getOnRejectionHandled(jsg::Lock& js) {
+  return getEventHandlerAttribute(js, "rejectionhandled"_kj);
+}
+
+void WorkerGlobalScope::setOnRejectionHandled(jsg::Lock& js, EventHandlerValue handler) {
+  setPromiseRejectionEventHandler(js, "rejectionhandled"_kj, kj::mv(handler));
+}
+
 void ExecutionContext::waitUntil(kj::Promise<void> promise) {
   IoContext::current().addWaitUntil(kj::mv(promise));
 }
@@ -382,8 +464,11 @@ ServiceWorkerGlobalScope::ServiceWorkerGlobalScope()
                               jsg::Value value) {
         // If async context tracking is enabled, then we need to ensure that we enter the frame
         // associated with the promise before we invoke the unhandled rejection callback handling.
-        auto ev = js.alloc<PromiseRejectionEvent>(event, kj::mv(promise), kj::mv(value));
-        dispatchEventImpl(js, kj::mv(ev));
+        const auto enabled = FeatureFlags::get(js).getWorkerGlobalScopeEventHandlers();
+        const auto cancelable = enabled && event == v8::kPromiseRejectWithNoHandler;
+        auto ev = js.alloc<PromiseRejectionEvent>(event, kj::mv(promise), kj::mv(value), cancelable);
+        dispatchEventImpl(js, kj::mv(ev),
+            enabled ? DispatchExceptionPolicy::REPORT : DispatchExceptionPolicy::PROPAGATE);
       }) {}
 
 void ServiceWorkerGlobalScope::clear() {
@@ -1501,14 +1586,17 @@ void ServiceWorkerGlobalScope::reportError(jsg::Lock& js, jsg::JsValue error) {
   // these aren't triggering user code so it's unlikely unless we're in a fatal
   // state. Just allow the error to propagate in these cases.
   auto message = v8::Exception::CreateMessage(js.v8Isolate, error);
-  auto event = js.alloc<ErrorEvent>(ErrorEvent::ErrorEventInit{.message = kj::str(message->Get()),
-    .filename = kj::str(message->GetScriptResourceName()),
-    .lineno = jsg::check(message->GetLineNumber(js.v8Context())),
-    .colno = jsg::check(message->GetStartColumn(js.v8Context())),
-    .error = jsg::JsRef(js, error)});
-  if (dispatchEventImpl(
-          js, kj::mv(event), effectiveExceptionPolicy(js, DispatchExceptionPolicy::REPORT))
-          .result) {
+  const auto enabled = FeatureFlags::get(js).getWorkerGlobalScopeEventHandlers();
+  auto event = js.alloc<ErrorEvent>(ErrorEvent::ErrorEventInit{
+                                      .message = kj::str(message->Get()),
+                                      .filename = kj::str(message->GetScriptResourceName()),
+                                      .lineno = jsg::check(message->GetLineNumber(js.v8Context())),
+                                      .colno = jsg::check(message->GetStartColumn(js.v8Context())),
+                                      .error = jsg::JsRef(js, error)},
+      enabled);
+  const auto policy = enabled ? DispatchExceptionPolicy::REPORT
+                              : effectiveExceptionPolicy(js, DispatchExceptionPolicy::REPORT);
+  if (dispatchEventImpl(js, kj::mv(event), policy).result) {
     logError(error);
   }
 }

@@ -164,14 +164,14 @@ class MessageEvent final: public Event {
     kj::Maybe<kj::String> origin;
   };
 
-  // A trusted event as the runtime fires one, from an implementation that keeps its origin
-  // serialized (the bootstrap's EventSource).
+  // A trusted event from a bootstrap implementation (EventSource or MessagePort).
   MessageEvent(jsg::Lock& js,
       kj::String type,
       const jsg::JsValue& data,
       kj::String lastEventId,
       kj::Maybe<messageevent::MessagePort> source,
-      SerializedOrigin origin);
+      SerializedOrigin origin,
+      kj::Array<messageevent::MessagePort> ports = {});
 
   // The spec's MessageEventInit dictionary. Only `data` is ever meaningful to the runtime
   // itself; the remaining members exist so that user-constructed events reflect the
@@ -211,7 +211,7 @@ class MessageEvent final: public Event {
   // support is MessagePort, return that if its set or null if not.
   kj::Maybe<messageevent::MessagePort> getSource(jsg::Lock& js);
 
-  kj::Array<messageevent::MessagePort> getPorts(jsg::Lock& js);
+  jsg::JsArray getPorts(jsg::Lock& js);
 
   JSG_RESOURCE_TYPE(MessageEvent) {
     JSG_INHERIT(Event);
@@ -239,9 +239,8 @@ class MessageEvent final: public Event {
   kj::Maybe<messageevent::MessagePort> maybeSource;
   kj::Maybe<kj::String> maybeOrigin;
 
-  // The runtime never attaches ports (we do not support transferring MessagePorts);
-  // user-constructed events reflect the ports passed in their init.
   kj::Array<messageevent::MessagePort> ports;
+  kj::Maybe<jsg::JsRef<jsg::JsArray>> frozenPorts;
 
   void visitForGc(jsg::GcVisitor& visitor);
 };
@@ -269,7 +268,7 @@ class ErrorEvent final: public Event {
     JSG_STRUCT(bubbles, cancelable, composed, message, filename, lineno, colno, error);
   };
 
-  ErrorEvent(ErrorEventInit init);
+  ErrorEvent(ErrorEventInit init, bool cancelable = false);
   ErrorEvent(kj::String type, ErrorEventInit init);
   ErrorEvent(jsg::Lock& js, jsg::JsValue error);
 
@@ -348,8 +347,10 @@ class CloseEvent: public Event {
 // ======================================================================================
 class PromiseRejectionEvent final: public Event {
  public:
-  PromiseRejectionEvent(
-      v8::PromiseRejectEvent type, jsg::V8Ref<v8::Promise> promise, jsg::Value reason);
+  PromiseRejectionEvent(v8::PromiseRejectEvent type,
+      jsg::V8Ref<v8::Promise> promise,
+      jsg::Value reason,
+      bool cancelable = false);
 
   static jsg::Ref<PromiseRejectionEvent> constructor(kj::String type) = delete;
 

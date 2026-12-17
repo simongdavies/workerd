@@ -1431,12 +1431,16 @@ kj::Own<VirtualFileSystem> newVirtualFileSystem(
 
 kj::Own<VirtualFileSystem> newWorkerFileSystem(kj::Own<FsMap> fsMap,
     kj::Rc<Directory> bundleDirectory,
-    kj::Own<VirtualFileSystem::Observer> observer) {
+    kj::Own<VirtualFileSystem::Observer> observer,
+    kj::Maybe<kj::Rc<Directory>> storageDirectory) {
   // Our root directory is a read-only directory
   Directory::Builder builder;
   builder.addPath(fsMap->getBundlePath(), kj::mv(bundleDirectory));
   builder.addPath(fsMap->getTempPath(), getTmpDirectoryImpl());
   builder.addPath(fsMap->getDevPath(), getDevDirectory());
+  KJ_IF_SOME(storage, storageDirectory) {
+    builder.add("storage"_kj, kj::mv(storage));
+  }
   return newVirtualFileSystem(kj::mv(fsMap), builder.finish(), kj::mv(observer));
 }
 

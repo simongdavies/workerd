@@ -30,7 +30,10 @@ wd_rust_crate(
         "ok.rs",
     ],
     # WorkerInterface::fromException() makes the worker of failure.rs.
-    cxx_bridge_visibility = ["//src/workerd/io:__pkg__"],
+    cxx_bridge_visibility = [
+        "//src/workerd/io:__pkg__",
+        "//src/workerd/server/hyperlight:__pkg__",
+    ],
     link_deps = [
         ":bridge",
     ],

@@ -1915,4 +1915,18 @@ struct CompatibilityFlags @0x8f8c1b68151b6cef {
   # into a single-use Fetcher that sends HTTP requests over that connection. The API is internal
   # and may change; this flag identifies the Workers that use it. The `experimental` flag also
   # exposes it.
+
+  workerGlobalScopeEventHandlers @214 :Bool
+      $compatEnableFlag("worker_global_scope_event_handlers")
+      $compatDisableFlag("no_worker_global_scope_event_handlers");
+  # Exposes the standard onerror, onunhandledrejection, and onrejectionhandled
+  # event handler attributes on WorkerGlobalScope.
+
+  messagePortStandardSemantics @215 :Bool
+      $compatEnableFlag("message_port_standard_semantics")
+      $compatDisableFlag("no_message_port_standard_semantics");
+  # Supports same-isolate MessagePort transfers. Only start() and assigning onmessage
+  # enable the receiving queue; removing listeners does not stop it. Message events have
+  # a null source, and listener exceptions are reported without a second event.
+  # Explicit close() fires a close event only on the peer.
 }

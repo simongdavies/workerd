@@ -35,6 +35,7 @@ wd_rust_crate(
     cxx_bridge_visibility = [
         "//src/workerd/server:__pkg__",
         "//src/workerd/server/factory:__pkg__",
+        "//src/workerd/server/hyperlight:__pkg__",
         "//src/workerd/server/repl:__pkg__",
     ],
     link_deps = [

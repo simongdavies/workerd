@@ -365,6 +365,11 @@ impl<'a> Headers<'a> {
         ffi::clear_headers(self.own.as_mut());
     }
 
+    /// The underlying headers for FFI functions that modify them in place.
+    pub fn as_ffi_mut(&mut self) -> Pin<&mut ffi::HttpHeaders> {
+        self.own.as_mut()
+    }
+
     pub fn as_ref(&'a self) -> HeadersRef<'a> {
         HeadersRef(self.own.as_ref())
     }

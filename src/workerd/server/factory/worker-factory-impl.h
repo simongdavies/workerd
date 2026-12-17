@@ -97,6 +97,7 @@ class WorkerFactory::Impl final: private kj::TaskSet::ErrorHandler {
   kj::Filesystem& fs;
   kj::Own<Options> options;
   kj::Maybe<::rust::Box<WorkerAdmission>> workerAdmission;
+  kj::Maybe<kj::Rc<Directory>> workerStorageDirectory;
   bool workerCreationStarted = false;
 
   // The reader borrows the message, so the message is declared first.

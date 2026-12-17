@@ -363,9 +363,20 @@ v8::Maybe<bool> Serializer::IsHostObject(v8::Isolate* isolate, v8::Local<v8::Obj
   return v8::Just(prototype != prototypeOfObject);
 }
 
+// Reserved for the in-memory clone path; not a worker-interface serialization tag.
+static constexpr uint32_t LOCAL_REFERENCE_TAG = UINT32_MAX;
+
 v8::Maybe<bool> Serializer::WriteHostObject(v8::Isolate* isolate, v8::Local<v8::Object> object) {
   try {
     jsg::Lock& js = jsg::Lock::from(isolate);
+
+    KJ_IF_SOME(handler, externalHandler) {
+      KJ_IF_SOME(index, handler.findLocalReference(object)) {
+        writeRawUint32(LOCAL_REFERENCE_TAG);
+        writeRawUint32(index);
+        return v8::Just(true);
+      }
+    }
 
     KJ_IF_SOME(mark, tryGetJsSerializeMark(js, object)) {
       writeJsSerializable(js, object, mark);
@@ -936,6 +947,15 @@ v8::MaybeLocal<v8::Object> Deserializer::readTaggedObject(v8::Isolate* isolate, 
 
     if (tag == SERIALIZATION_TAG_JS_SERIALIZABLE) {
       return readJsSerializable(Lock::from(isolate));
+    }
+
+    if (tag == LOCAL_REFERENCE_TAG) {
+      KJ_IF_SOME(handler, externalHandler) {
+        KJ_IF_SOME(object, handler.readLocalReference(readRawUint32())) {
+          return object;
+        }
+      }
+      JSG_FAIL_REQUIRE(DOMDataCloneError, "Invalid local reference in structured clone.");
     }
 
     return readApiObject(Lock::from(isolate), tag);

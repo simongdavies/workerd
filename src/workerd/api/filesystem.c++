@@ -158,6 +158,13 @@ struct NormalizedFilePath {
     case workerd::FsError::NO_SPACE: {
       node::THROW_ERR_UV_ENOSPC(js, syscall, nullptr, path, dest);
     }
+    case workerd::FsError::QUOTA_EXCEEDED: {
+#ifdef EDQUOT
+      node::THROW_ERR_UV_EDQUOT(js, syscall, nullptr, path, dest);
+#else
+      node::THROW_ERR_UV_ENOSPC(js, syscall, nullptr, path, dest);
+#endif
+    }
     case workerd::FsError::CROSS_DEVICE: {
       node::THROW_ERR_UV_EXDEV(js, syscall, nullptr, path, dest);
     }
@@ -2273,6 +2280,9 @@ jsg::JsObject fsErrorToDomException(jsg::Lock& js, workerd::FsError error) {
     }
     case workerd::FsError::NO_SPACE: {
       return js.domException(kj::str("QuotaExceededError"), kj::str("No space left for the file"));
+    }
+    case workerd::FsError::QUOTA_EXCEEDED: {
+      return js.domException(kj::str("QuotaExceededError"), kj::str("Disk quota exceeded"));
     }
     case workerd::FsError::CROSS_DEVICE: {
       return js.domException(kj::str("InvalidModificationError"),

@@ -3,6 +3,7 @@
 #include "actor-state.h"
 #include "blob.h"
 
+#include <workerd/io/features.h>
 #include <workerd/io/io-context.h>
 
 namespace workerd::api {
@@ -130,12 +131,14 @@ MessageEvent::MessageEvent(jsg::Lock& js,
     const jsg::JsValue& data,
     kj::String lastEventId,
     kj::Maybe<messageevent::MessagePort> source,
-    SerializedOrigin origin)
+    SerializedOrigin origin,
+    kj::Array<messageevent::MessagePort> ports)
     : Event(kj::mv(type), {}, Trusted::YES),
       data(jsg::JsRef(js, data)),
       lastEventId(kj::mv(lastEventId)),
       maybeSource(kj::mv(source)),
-      maybeOrigin(kj::mv(origin.origin)) {}
+      maybeOrigin(kj::mv(origin.origin)),
+      ports(kj::mv(ports)) {}
 
 MessageEvent::MessageEvent(jsg::Lock& js, kj::String type, Initializer initializer)
     : Event(kj::mv(type),
@@ -187,10 +190,22 @@ kj::Maybe<messageevent::MessagePort> MessageEvent::getSource(jsg::Lock& js) {
   }
   return kj::none;
 }
-kj::Array<messageevent::MessagePort> MessageEvent::getPorts(jsg::Lock& js) {
-  // The runtime never attaches ports (we don't support transferring MessagePorts), so this
-  // is empty except for user-constructed events that passed ports in their init.
-  return KJ_MAP(port, ports) { return port.addRef(js); };
+jsg::JsArray MessageEvent::getPorts(jsg::Lock& js) {
+  KJ_IF_SOME(cached, frozenPorts) {
+    return cached.getHandle(js);
+  }
+  auto result = js.arr();
+  for (auto& port: ports) {
+    result.add(js, port.getHandle(js));
+  }
+  KJ_IF_SOME(flags, FeatureFlags::tryGet(js)) {
+    if (flags.getMessagePortStandardSemantics()) {
+      jsg::check(v8::Local<v8::Array>(result)->SetIntegrityLevel(
+          js.v8Context(), v8::IntegrityLevel::kFrozen));
+      frozenPorts = jsg::JsRef(js, result);
+    }
+  }
+  return result;
 }
 
 void MessageEvent::visitForMemoryInfo(jsg::MemoryTracker& tracker) const {
@@ -206,6 +221,7 @@ void MessageEvent::visitForMemoryInfo(jsg::MemoryTracker& tracker) const {
   for (auto& port: ports) {
     tracker.trackField("port", port);
   }
+  tracker.trackField("frozenPorts", frozenPorts);
 }
 
 void MessageEvent::visitForGc(jsg::GcVisitor& visitor) {
@@ -219,12 +235,13 @@ void MessageEvent::visitForGc(jsg::GcVisitor& visitor) {
   }
   visitor.visit(maybeSource);
   visitor.visitAll(ports);
+  visitor.visit(frozenPorts);
 }
 
 // ======================================================================================
 // Runtime-only (the JS constructor uses the (type, init) overload); always trusted.
-ErrorEvent::ErrorEvent(ErrorEventInit init)
-    : Event(kDefaultErrorEventName, {}, Trusted::YES),
+ErrorEvent::ErrorEvent(ErrorEventInit init, bool cancelable)
+    : Event(kDefaultErrorEventName, {.cancelable = cancelable}, Trusted::YES),
       init(kj::mv(init)) {}
 
 ErrorEvent::ErrorEvent(kj::String type, ErrorEventInit init)
@@ -335,10 +352,12 @@ constexpr kj::StringPtr getPromiseRejectionEventName(v8::PromiseRejectEvent type
 
 }  // namespace
 
-PromiseRejectionEvent::PromiseRejectionEvent(
-    v8::PromiseRejectEvent type, jsg::V8Ref<v8::Promise> promise, jsg::Value reason)
+PromiseRejectionEvent::PromiseRejectionEvent(v8::PromiseRejectEvent type,
+    jsg::V8Ref<v8::Promise> promise,
+    jsg::Value reason,
+    bool cancelable)
     // Runtime-only; always trusted.
-    : Event(getPromiseRejectionEventName(type), {}, Trusted::YES),
+    : Event(getPromiseRejectionEventName(type), {.cancelable = cancelable}, Trusted::YES),
       promise(kj::mv(promise)),
       reason(kj::mv(reason)) {}
 

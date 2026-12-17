@@ -60,7 +60,8 @@ class EventTargetBootstrap {
       jsg::JsValue data,
       jsg::JsValue source,
       jsg::JsValue lastEventId,
-      jsg::JsValue origin);
+      jsg::JsValue origin,
+      jsg::JsValue transferredPorts);
 
   // Creates the trusted 'open' event an EventSource fires: an OpenEvent, which neither bubbles
   // nor is cancelable.

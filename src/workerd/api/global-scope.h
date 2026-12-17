@@ -167,6 +167,15 @@ class Cloudflare final: public jsg::Object {
 
 class WorkerGlobalScope: public EventTarget, public jsg::ContextGlobal {
  public:
+  using OnErrorHandler = jsg::Function<jsg::Optional<jsg::Value>(jsg::Arguments<jsg::Value>)>;
+
+  kj::Maybe<jsg::JsValue> getOnError(jsg::Lock& js);
+  void setOnError(jsg::Lock& js, jsg::Optional<kj::OneOf<OnErrorHandler, jsg::JsValue>> handler);
+  kj::Maybe<jsg::JsValue> getOnUnhandledRejection(jsg::Lock& js);
+  void setOnUnhandledRejection(jsg::Lock& js, EventHandlerValue handler);
+  kj::Maybe<jsg::JsValue> getOnRejectionHandled(jsg::Lock& js);
+  void setOnRejectionHandled(jsg::Lock& js, EventHandlerValue handler);
+
   jsg::Unimplemented importScripts(kj::String s) {
     return {};
   };
@@ -203,6 +212,10 @@ class WorkerGlobalScope: public EventTarget, public jsg::ContextGlobal {
   // the constructor() here or we'll end up with compilation errors
   // (EventTarget's constructor confuses the hasConstructorMethod in resource.h)
   static jsg::Ref<WorkerGlobalScope> constructor() = delete;
+
+ private:
+  void setPromiseRejectionEventHandler(
+      jsg::Lock& js, kj::StringPtr type, EventHandlerValue handler);
 };
 
 // Structured types for the cache purge APIs (ctx.cache.purge() and ctx.cache.invalidate()).
@@ -1039,6 +1052,12 @@ class ServiceWorkerGlobalScope: public WorkerGlobalScope {
       JSG_NESTED_TYPE(CountQueuingStrategy);
     }
     JSG_NESTED_TYPE(ErrorEvent);
+
+    if (flags.getWorkerGlobalScopeEventHandlers()) {
+      JSG_INSTANCE_PROPERTY(onerror, getOnError, setOnError);
+      JSG_INSTANCE_PROPERTY(onunhandledrejection, getOnUnhandledRejection, setOnUnhandledRejection);
+      JSG_INSTANCE_PROPERTY(onrejectionhandled, getOnRejectionHandled, setOnRejectionHandled);
+    }
 
     // Under expose_global_message_channel, the per-isolate bootstrap
     // (src/per_isolate/main-post.ts) defines MessageChannel and MessagePort, loaded on first use;

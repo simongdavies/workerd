@@ -168,11 +168,13 @@ impl TokioPort {
     /// Panics if the tokio runtime cannot be built.
     #[must_use]
     pub fn new() -> Self {
+        eprintln!("HL-STARTUP-DIAG: TokioPort construction started");
         let state = Arc::new(SharedState {
             notify: Notify::new(),
             woken: AtomicBool::new(false),
             in_wait: AtomicBool::new(false),
         });
+        eprintln!("HL-STARTUP-DIAG: building Tokio runtime");
         #[expect(
             clippy::expect_used,
             reason = "startup-only: building the per-thread current_thread runtime fails only under resource exhaustion, at which point fail-fast at port construction is the correct behavior"
@@ -185,9 +187,11 @@ impl TokioPort {
             .enable_io()
             .build()
             .expect("failed to build current_thread tokio runtime");
+        eprintln!("HL-STARTUP-DIAG: Tokio runtime built");
         // Enter the runtime context for the life of the port (see EnteredRuntime): from here on,
         // `Handle::current()` on this thread is this runtime.
         let runtime = EnteredRuntime::new(runtime);
+        eprintln!("HL-STARTUP-DIAG: Tokio runtime entered");
         LOOP_RUNTIME_HANDLE.with(|h| {
             let mut slot = h.borrow_mut();
             assert!(
@@ -202,6 +206,7 @@ impl TokioPort {
         LOOP_LOCAL_SET.with(|l| {
             *l.borrow_mut() = Some(Rc::new(LocalSet::new()));
         });
+        eprintln!("HL-STARTUP-DIAG: Tokio local task set created");
         let progress = Arc::new(AtomicU64::new(0));
         LOOP_PROGRESS.with(|p| *p.borrow_mut() = Some(Arc::clone(&progress)));
         Self {

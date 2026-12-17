@@ -469,6 +469,8 @@ class EventTarget: public jsg::Object {
   kj::Maybe<jsg::JsValue> getEventHandlerAttribute(jsg::Lock& js, kj::StringPtr type);
   EventHandlerAssignment setEventHandlerAttribute(
       jsg::Lock& js, kj::StringPtr type, EventHandlerValue handler);
+  void setCallableEventHandlerAttribute(
+      jsg::Lock& js, kj::StringPtr type, jsg::JsValue value, HandlerFunction handler);
 
   // Registers an internal listener occupying a normal position in the listener list. The
   // identity may later be passed to removeEventListener() to deactivate it.

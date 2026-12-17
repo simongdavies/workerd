@@ -25,13 +25,17 @@ pub struct Queue {
 
 impl Queue {
     pub fn open() -> Result<Self> {
+        eprintln!("HL-STARTUP-DIAG: opening call device file");
         let file = File::options().read(true).write(true).open("/dev/hlcall")?;
+        eprintln!("HL-STARTUP-DIAG: call device file opened");
         let mut capacity = 0_u64;
+        eprintln!("HL-STARTUP-DIAG: querying call capacity");
         // SAFETY: the owned descriptor stays open and MAXLEN writes exactly one
         // aligned u64 to this live local for the duration of the synchronous ioctl.
         if unsafe { libc::ioctl(file.as_raw_fd(), 0x8008_4801, &raw mut capacity) } < 0 {
             return Err(io::Error::last_os_error().into());
         }
+        eprintln!("HL-STARTUP-DIAG: call capacity received");
 
         let capacity = usize::try_from(capacity)?;
         if capacity == 0 || isize::try_from(capacity).is_err() {

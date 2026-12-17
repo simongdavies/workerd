@@ -353,12 +353,7 @@ EventTarget::EventHandlerAssignment EventTarget::setEventHandlerAttribute(
       KJ_CASE_ONEOF(fn, HandlerFunction) {
         auto value = jsg::JsValue(
             KJ_ASSERT_NONNULL(fn.tryGetHandle(js.v8Isolate), "handler function has no wrapper"));
-        auto& attribute = getOrCreateAttribute();
-        attribute.handler = EventHandlerAttribute::Handler{
-          .value = jsg::JsRef(js, value),
-          .fn = kj::mv(fn),
-        };
-        activateEventHandlerAttribute(js, type, attribute);
+        setCallableEventHandlerAttribute(js, type, value, kj::mv(fn));
         return EventHandlerAssignment::CALLABLE;
       }
       KJ_CASE_ONEOF(value, jsg::JsValue) {
@@ -386,6 +381,17 @@ EventTarget::EventHandlerAssignment EventTarget::setEventHandlerAttribute(
     attribute.listenerIdentity = kj::none;
   }
   return EventHandlerAssignment::CLEARED;
+}
+
+void EventTarget::setCallableEventHandlerAttribute(
+    jsg::Lock& js, kj::StringPtr type, jsg::JsValue value, HandlerFunction handler) {
+  auto& attribute = eventHandlerAttributes.findOrCreate(
+      type, [&] { return decltype(eventHandlerAttributes)::Entry{kj::str(type), {}}; });
+  attribute.handler = EventHandlerAttribute::Handler{
+    .value = jsg::JsRef(js, value),
+    .fn = kj::mv(handler),
+  };
+  activateEventHandlerAttribute(js, type, attribute);
 }
 
 void EventTarget::activateEventHandlerAttribute(

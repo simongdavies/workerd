@@ -199,6 +199,7 @@ enum class FsError {
   INVALID_PATH,
   // Exceeds file size limit
   FILE_SIZE_LIMIT_EXCEEDED,
+  QUOTA_EXCEEDED,
   // Symlink depth exceeded
   SYMLINK_DEPTH_EXCEEDED,
   // Path does not exist
@@ -224,6 +225,9 @@ class File: public kj::Refcounted {
 
   // Returns the metadata for this node.
   virtual Stat stat(jsg::Lock& js) KJ_WARN_UNUSED_RESULT = 0;
+  virtual kj::OneOf<FsError, Stat> tryStat(jsg::Lock& js) {
+    return stat(js);
+  }
 
   // Reads all the contents of the file as a string.
   kj::OneOf<FsError, jsg::JsString> readAllText(jsg::Lock& js) KJ_WARN_UNUSED_RESULT;
@@ -234,6 +238,10 @@ class File: public kj::Refcounted {
 
   // Reads data from the file at the given offset into the given buffer.
   virtual uint32_t read(jsg::Lock& js, uint32_t offset, kj::ArrayPtr<kj::byte> buffer) const = 0;
+  virtual kj::OneOf<FsError, uint32_t> tryRead(
+      jsg::Lock& js, uint32_t offset, kj::ArrayPtr<kj::byte> buffer) const {
+    return read(js, offset, buffer);
+  }
 
   // Replaces the full contents of the file with the given data.
   // Equivalent to resize(js, data.size()) followed by write(js, 0, data).
@@ -899,7 +907,8 @@ class SymbolicLinkRecursionGuardScope final {
 // provides the directory structure for the worker's bundle.
 kj::Own<VirtualFileSystem> newWorkerFileSystem(kj::Own<FsMap> fsMap,
     kj::Rc<Directory> bundleDirectory,
-    kj::Own<VirtualFileSystem::Observer> observer = kj::heap<VirtualFileSystem::Observer>())
+    kj::Own<VirtualFileSystem::Observer> observer = kj::heap<VirtualFileSystem::Observer>(),
+    kj::Maybe<kj::Rc<Directory>> storageDirectory = kj::none)
     KJ_WARN_UNUSED_RESULT;
 
 // A root directory whose contents are those of the directory that

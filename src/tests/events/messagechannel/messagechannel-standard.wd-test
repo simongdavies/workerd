@@ -1,0 +1,16 @@
+using Workerd = import "/workerd/workerd.capnp";
+
+const unitTests :Workerd.Config = (
+  services = [
+    (name = "web-events-opt-in", worker = (
+      modules = [(name = "test", esModule = embed "standard.js")],
+      compatibilityFlags = [
+        "nodejs_compat",
+        "expose_global_message_channel",
+        "message_port_standard_semantics",
+        "worker_global_scope_event_handlers",
+        "unhandled_rejection_after_microtask_checkpoint",
+      ],
+    )),
+  ],
+);

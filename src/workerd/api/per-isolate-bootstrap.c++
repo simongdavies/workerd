@@ -328,7 +328,7 @@ static void CreateTrustedMessageEvent(const v8::FunctionCallbackInfo<v8::Value>&
       args.GetReturnValue().Set(
           v8::Local<v8::Value>(api::EventTargetBootstrap::createTrustedMessageEvent(js,
               jsg::JsValue(args[0]), jsg::JsValue(args[1]), jsg::JsValue(args[2]),
-              jsg::JsValue(args[3]), jsg::JsValue(args[4]))));
+              jsg::JsValue(args[3]), jsg::JsValue(args[4]), jsg::JsValue(args[5]))));
     });
   });
 }
@@ -496,18 +496,73 @@ static void ReadableStreamState(const v8::FunctionCallbackInfo<v8::Value>& args)
   });
 }
 
-// Structured-clones a MessagePort message as postMessage() does: serializes it (which can throw
-// a DataCloneError, and runs any getters on it), rejects a SharedArrayBuffer anywhere in it, and
-// returns the deserialized copy.
+class MessagePortCloneReferences final: public jsg::Serializer::ExternalHandler,
+                                        public jsg::Deserializer::ExternalHandler {
+ public:
+  void add(v8::Local<v8::Object> source, v8::Local<v8::Object> destination) {
+    sources.add(source);
+    destinations.add(destination);
+  }
+
+  kj::Maybe<uint32_t> findLocalReference(v8::Local<v8::Object> object) override {
+    for (uint32_t index = 0; index < sources.size(); ++index) {
+      if (sources[index] == object) {
+        return index;
+      }
+    }
+    return kj::none;
+  }
+
+  kj::Maybe<v8::Local<v8::Object>> readLocalReference(uint32_t index) override {
+    if (index >= destinations.size()) return kj::none;
+    return destinations[index];
+  }
+
+ private:
+  kj::Vector<v8::Local<v8::Object>> sources;
+  kj::Vector<v8::Local<v8::Object>> destinations;
+};
+
 static void CloneMessageData(const v8::FunctionCallbackInfo<v8::Value>& args) {
   jsg::liftKj(args, [&]() -> v8::Local<v8::Value> {
     auto& js = jsg::Lock::from(args.GetIsolate());
-    jsg::Serializer ser(js);
+    MessagePortCloneReferences references;
+    bool hasTransfers = !args[1]->IsUndefined();
+    jsg::Serializer::Options options;
+    if (hasTransfers) options.externalHandler = references;
+    jsg::Serializer ser(js, options);
+    if (hasTransfers) {
+      auto sources = jsg::JsArray(args[1].As<v8::Array>());
+      auto destinations = jsg::JsArray(args[2].As<v8::Array>());
+      auto buffers = jsg::JsArray(args[3].As<v8::Array>());
+      KJ_ASSERT(sources.size() == destinations.size());
+      for (uint32_t i = 0; i < sources.size(); ++i) {
+        references.add(v8::Local<v8::Value>(sources.get(js, i)).As<v8::Object>(),
+            v8::Local<v8::Value>(destinations.get(js, i)).As<v8::Object>());
+      }
+      for (uint32_t i = 0; i < buffers.size(); ++i) {
+        auto value = buffers.get(js, i);
+        JSG_REQUIRE(value.isArrayBuffer() &&
+                !v8::Local<v8::Value>(value).As<v8::ArrayBuffer>()->WasDetached(),
+            DOMDataCloneError, "Transfer list entry is not transferable.");
+        ser.transfer(js, value);
+      }
+    }
     ser.write(js, jsg::JsValue(args[0]));
-    auto released = ser.release();
-    JSG_REQUIRE(released.sharedArrayBuffers.size() == 0, TypeError,
+    JSG_REQUIRE(!ser.hasSharedArrayBuffers(), TypeError,
         "SharedArrayBuffer is unsupported with MessagePort");
-    jsg::Deserializer deserializer(js, released);
+    if (hasTransfers) {
+      jsg::JsFunction(args[4].As<v8::Function>()).call(js, js.undefined());
+      auto buffers = jsg::JsArray(args[3].As<v8::Array>());
+      for (uint32_t i = 0; i < buffers.size(); ++i) {
+        auto buffer = v8::Local<v8::Value>(buffers.get(js, i)).As<v8::ArrayBuffer>();
+        JSG_REQUIRE(!buffer->WasDetached(), DOMDataCloneError,
+            "ArrayBuffer was detached while serializing the message.");
+      }
+    }
+    auto released = ser.release();
+    jsg::Deserializer deserializer(
+        js, released, jsg::Deserializer::Options{.externalHandler = references});
     return v8::Local<v8::Value>(deserializer.readValue(js));
   });
 }

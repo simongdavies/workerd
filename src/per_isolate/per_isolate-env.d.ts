@@ -179,14 +179,21 @@ declare const utils: {
     data: unknown,
     source: object | null,
     lastEventId?: string,
-    origin?: string | null
+    origin?: string | null,
+    ports?: object[]
   ): MessageEvent;
   createTrustedOpenEvent(): Event;
   createTrustedErrorEvent(error: unknown): ErrorEvent;
   // Structured-clones a MessagePort message (api/per-isolate-bootstrap.c++:
   // CloneMessageData): serializes it, throwing on a SharedArrayBuffer, and
   // returns the deserialized copy.
-  cloneMessageData(data: unknown): unknown;
+  cloneMessageData(
+    data: unknown,
+    sourcePorts?: object[],
+    destinationPorts?: object[],
+    buffers?: unknown[],
+    validateTransfers?: () => void
+  ): unknown;
   // Calls fn as a reaction to an already-resolved promise, through V8's
   // Promise::Then(), so scheduling runs no user code (no species lookup). A
   // throw rejects the reaction's promise, reported as unhandled.

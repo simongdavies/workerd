@@ -58,77 +58,47 @@ fn native_selected_bootstrap_refuses_invalid_or_extra_admission_arguments() {
     assert!(decode_serve_args(&extra).is_err());
 }
 
-struct Sink(Vec<u8>);
-
 #[test]
-fn registered_string_calls_are_opt_in_and_do_not_change_standard_shapes() {
-    for name in ["scheduled", "queue"] {
-        let bytes = frame(
-            name,
-            vec![ParameterValue::String("{\"exact\":true}".into())],
-        );
-        assert!(decode(&bytes, bytes.len()).is_err());
-        assert!(
-            decode_string_call(&bytes, bytes.len(), &[])
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(
-            decode_string_call(&bytes, bytes.len(), &[name]).unwrap(),
-            Some((name.to_owned(), "{\"exact\":true}".to_owned())),
-        );
-        assert!(decode_string_call(&bytes, bytes.len() - 1, &[name]).is_err());
-        for end in 0..bytes.len() {
-            assert!(decode_string_call(&bytes[..end], bytes.len(), &[name]).is_err());
-        }
-        let mut trailing = bytes;
-        trailing.push(0);
-        assert!(decode_string_call(&trailing, trailing.len(), &[name]).is_err());
-        for values in [
-            vec![],
-            vec![ParameterValue::ULong(1)],
-            vec![ParameterValue::VecBytes(b"{}".to_vec())],
-            vec![
-                ParameterValue::String("{}".into()),
-                ParameterValue::ULong(1),
-            ],
-        ] {
-            let bytes = frame(name, values);
-            assert!(decode_string_call(&bytes, bytes.len(), &[name]).is_err());
-        }
-        for (direction, result) in [
-            (FunctionCallType::Host, ReturnType::Void),
-            (FunctionCallType::Guest, ReturnType::Int),
-        ] {
-            let call = FunctionCall::new(
-                name.to_owned(),
-                Some(vec![ParameterValue::String("{}".into())]),
-                direction,
-                result,
-            );
-            let mut builder = FlatBufferBuilder::new();
-            let mut external = Sink(Vec::new());
-            let bytes = call.encode(&mut builder, &mut external).unwrap();
-            assert!(decode_string_call(bytes, bytes.len(), &[name]).is_err());
-        }
-    }
-    let bytes = frame(
-        "fetch",
-        vec![
-            ParameterValue::VecBytes(vec![0, 255]),
-            ParameterValue::ULong(7),
-        ],
+fn registered_string_calls_decode_current_postcard_hlcall_frames() {
+    let bytes = postcard_string_call("init", "{\"exact\":true}");
+    assert_eq!(
+        decode_string_call(&bytes, bytes.len(), &["init"]).unwrap(),
+        Some(("init".to_owned(), "{\"exact\":true}".to_owned())),
     );
     assert!(
-        decode_string_call(&bytes, bytes.len(), &["scheduled", "queue"])
+        decode_string_call(&bytes, bytes.len(), &[])
             .unwrap()
             .is_none()
     );
-    assert!(matches!(
-        decode(&bytes, bytes.len()).unwrap(),
-        Call::Fetch(_)
-    ));
+
+    for end in 0..bytes.len() {
+        assert!(
+            decode_string_call(&bytes[..end], bytes.len(), &["init"]).is_err(),
+            "accepted truncated Postcard call at {end}"
+        );
+    }
+
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(decode_string_call(&trailing, trailing.len(), &["init"]).is_err());
+
+    let mut host_call = bytes.clone();
+    host_call[5] = 1;
+    assert!(decode_string_call(&host_call, host_call.len(), &["init"]).is_err());
+
+    let mut non_void_call = bytes;
+    non_void_call[6] = 8;
+    assert!(decode_string_call(&non_void_call, non_void_call.len(), &["init"]).is_err());
+    let mut missing_argument = postcard_string_call("init", "{\"exact\":true}");
+    missing_argument[7] = 0;
+    assert!(decode_string_call(&missing_argument, missing_argument.len(), &["init"]).is_err());
+
+    let mut wrong_argument = postcard_string_call("init", "{\"exact\":true}");
+    wrong_argument[8] = 7;
+    assert!(decode_string_call(&wrong_argument, wrong_argument.len(), &["init"]).is_err());
 }
+
+struct Sink(Vec<u8>);
 
 #[test]
 fn terminal_serve_uses_five_typed_metadata_arguments_without_a_finite_reply_budget() {
@@ -209,6 +179,30 @@ fn frame(name: &str, values: Vec<ParameterValue>) -> Vec<u8> {
     let mut result = call.encode(&mut builder, &mut external).unwrap().to_vec();
     result.extend_from_slice(&external.0);
     result
+}
+
+fn postcard_string_call(name: &str, value: &str) -> Vec<u8> {
+    fn push_uint(mut value: u64, bytes: &mut Vec<u8>) {
+        while value >= 0x80 {
+            bytes.push((value as u8) | 0x80);
+            value >>= 7;
+        }
+        bytes.push(value as u8);
+    }
+
+    fn push_string(value: &str, bytes: &mut Vec<u8>) {
+        push_uint(value.len() as u64, bytes);
+        bytes.extend_from_slice(value.as_bytes());
+    }
+
+    let mut bytes = Vec::new();
+    push_string(name, &mut bytes);
+    bytes.push(0);
+    push_uint(9, &mut bytes);
+    push_uint(1, &mut bytes);
+    push_uint(6, &mut bytes);
+    push_string(value, &mut bytes);
+    bytes
 }
 
 #[test]

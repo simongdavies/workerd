@@ -40,9 +40,10 @@ impl Runtime {
     ///
     /// This thread already has a `TokioEventPort` (another `Runtime`) or a current KJ event loop.
     pub fn new() -> Result<Self, KjError> {
-        Ok(Self {
-            context: crate::ffi::new_tokio_async_io_context()?,
-        })
+        eprintln!("HL-STARTUP-DIAG: creating KJ Tokio context");
+        let context = crate::ffi::new_tokio_async_io_context()?;
+        eprintln!("HL-STARTUP-DIAG: KJ Tokio context created");
+        Ok(Self { context })
     }
 
     /// The C++ context: the loop's `kj::Timer`, `kj::EventLoop` and `kj::WaitScope`, for the C++
